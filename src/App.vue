@@ -364,16 +364,17 @@ const onLogout = () => {
       <h1>持ち物管理</h1>
       <div class="header-actions">
         <div class="header-buttons">
-          <button ref="themeButton" class="theme-toggle" type="button" @click="toggleTheme">
-            ライト
+          <button ref="themeButton" class="icon-button" type="button" title="テーマ切り替え" @click="toggleTheme">
+            ◐
           </button>
           <button
             v-if="phase === 'ready' && !isShareSession"
-            class="theme-toggle"
+            class="icon-button"
             type="button"
+            title="サインアウト"
             @click="onLogout"
           >
-            ログアウト
+            ⎋
           </button>
           <template v-else></template>
         </div>
