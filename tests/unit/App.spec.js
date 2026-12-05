@@ -404,7 +404,7 @@ describe('App share tab', () => {
     })
     await w.findAll('button').find((b) => b.text() === 'URLをコピー').trigger('click')
     await flushPromises()
-    expect(w.text()).toContain('コピーに失敗しました')
+    expect(w.text()).toContain('URLを長押ししてコピー')
   })
 
   it('shows generic errors when issue and revoke give no reason', async () => {
