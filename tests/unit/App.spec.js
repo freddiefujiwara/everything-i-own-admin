@@ -501,17 +501,17 @@ describe('App share sessions and chrome', () => {
 
   it('toggles the theme and persists it', async () => {
     const w = await mountApp()
-    const toggle = w.findAll('button').find((b) => b.text() === 'ライト')
+    const toggle = w.findAll('button').find((b) => b.attributes('title') === 'テーマ切り替え')
     await toggle.trigger('click')
     expect(document.documentElement.getAttribute('data-theme')).toBe('light')
     expect(localStorage.getItem('everything-i-own-admin-theme')).toBe('light')
-    expect(w.findAll('button').find((b) => b.text() === 'ダーク')).toBeTruthy()
+    expect(w.findAll('button').find((b) => b.text() === '◐')).toBeTruthy()
   })
 
   it('logs out back to the gate', async () => {
     const w = await mountApp()
     await signIn()
-    await w.findAll('button').find((b) => b.text() === 'ログアウト').trigger('click')
+    await w.findAll('button').find((b) => b.attributes('title') === 'サインアウト').trigger('click')
     expect(w.text()).toContain('Googleログインが必要です')
     expect(window.google.accounts.id.disableAutoSelect).toHaveBeenCalled()
   })
@@ -520,7 +520,7 @@ describe('App share sessions and chrome', () => {
     const w = await mountApp()
     await signIn()
     delete window.google
-    await w.findAll('button').find((b) => b.text() === 'ログアウト').trigger('click')
+    await w.findAll('button').find((b) => b.attributes('title') === 'サインアウト').trigger('click')
     expect(w.text()).toContain('Googleログインが必要です')
   })
 })
