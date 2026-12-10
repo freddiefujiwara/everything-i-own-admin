@@ -667,6 +667,24 @@ describe('App v2 coverage: fallbacks and remaining branches', () => {
     expect(calls.find((c) => c.action === 'create_item').item.genre).toBe('')
   })
 
+  it('keeps a blank genre when switching sheets on the form without genres', async () => {
+    handler = (body) =>
+      body.action === 'list_genres' ? { ok: false, error: 'down' } : defaultHandler(body)
+    const w = await mountApp()
+    await signIn()
+    await w.findAll('.main-tab')[1].trigger('click')
+    const formPills = w.findAll('section .builder-tab')
+    await formPills[2].trigger('click')
+    await flushPromises()
+    expect(w.find('#f-genre').findAll('option')).toHaveLength(0)
+    await w.find('#f-title').setValue('切替後ジャンルなし商品')
+    await w.find('.post-button').trigger('click')
+    await flushPromises()
+    const create = calls.find((c) => c.action === 'create_item')
+    expect(create.sheet).toBe('others')
+    expect(create.item.genre).toBe('')
+  })
+
   it('shows the generic notice when a list delete fails without a reason', async () => {
     handler = (body) => (body.action === 'delete_item' ? { ok: false } : defaultHandler(body))
     const w = await mountApp()
