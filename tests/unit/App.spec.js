@@ -2,6 +2,10 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App.vue'
 
+// Dates are relative to now so the share-expiry assertions do not rot.
+const FUTURE_ISO = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString()
+const PAST_ISO = new Date(Date.now() - 24 * 3600 * 1000).toISOString()
+
 const toBase64Url = (obj) =>
   Buffer.from(JSON.stringify(obj))
     .toString('base64')
@@ -38,7 +42,7 @@ const SUBSCRIPTIONS = [
 
 const defaultHandler = (body) => {
   if (body.action === 'exchange_session') {
-    return { ok: true, session_token: 'sess-token', expires_at: '2026-12-11T00:00:00.000Z' }
+    return { ok: true, session_token: 'sess-token', expires_at: FUTURE_ISO }
   }
   if (body.action === 'list_genres') {
     return { ok: true, genres: ['衣料', '住まい'] }
@@ -48,7 +52,7 @@ const defaultHandler = (body) => {
       ok: true,
       sheet: 'subscriptions',
       subscriptions: SUBSCRIPTIONS,
-      ...(body.share_token ? { _share: { expires_at: '2026-12-07T00:00:00.000Z' } } : {}),
+      ...(body.share_token ? { _share: { expires_at: FUTURE_ISO } } : {}),
     }
   }
   if (body.action === 'list_items') {
@@ -56,11 +60,11 @@ const defaultHandler = (body) => {
       ok: true,
       sheet: body.sheet,
       items: ITEMS_BY_SHEET[body.sheet] || [],
-      ...(body.share_token ? { _share: { expires_at: '2026-12-07T00:00:00.000Z' } } : {}),
+      ...(body.share_token ? { _share: { expires_at: FUTURE_ISO } } : {}),
     }
   }
   if (body.action === 'issue_share')
-    return { ok: true, share_token: 'sharetoken123', issued_at: '2026-11-07T00:00:00.000Z', expires_at: '2026-12-07T00:00:00.000Z', ttl_seconds: 2592000 }
+    return { ok: true, share_token: 'sharetoken123', issued_at: PAST_ISO, expires_at: FUTURE_ISO, ttl_seconds: 2592000 }
   if (body.action === 'revoke_share') return { ok: true, revoked: true }
   return { ok: true, row: body.row || 4 }
 }
