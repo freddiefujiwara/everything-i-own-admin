@@ -4,13 +4,13 @@ import { useAdmin } from '../../src/composables/useAdmin.js'
 const ITEM = { row: 2, title: 'A', image: '', url: '', price: 100, unit: 1, genre: 'G', comment: '' }
 const SUB = {
   row: 2,
-  service: 'NHK',
-  purpose: 'tv',
-  basis: 'yearly',
-  yearly: 21765,
-  monthly: 1813,
-  ratio: 0.01,
+  title: 'NHK',
+  image: '',
   url: '',
+  price: 21765,
+  unit: 1,
+  genre: 'サブスクリプション',
+  comment: 'tv',
 }
 
 const routeFetch = (handler) => {
@@ -89,14 +89,14 @@ describe('useAdmin with deformed list payloads', () => {
     routeFetch((body) => {
       if (body.action === 'list_genres') return { ok: true, genres: ['G'] }
       if (body.action === 'list_items' && body.sheet === 'subscriptions')
-        return { ok: true, sheet: 'subscriptions', subscriptions: null }
+        return { ok: true, sheet: 'subscriptions', items: null }
       if (body.action === 'list_items') return { ok: true, sheet: body.sheet, items: [ITEM] }
       return { ok: true }
     })
     const admin = useAdmin()
     expect(await admin.initFromHash('#share=tok')).toBe(true)
     await admin.selectSheet('subscriptions')
-    expect(admin.subscriptions.value).toEqual([])
+    expect(admin.items.value).toEqual([])
     expect(admin.listStatus.value).toBe('0件')
   })
 
@@ -106,28 +106,29 @@ describe('useAdmin with deformed list payloads', () => {
       if (body.action === 'list_items' && body.sheet === 'variety')
         return { ok: true, sheet: 'variety', items: null }
       if (body.action === 'list_items' && body.sheet === 'subscriptions')
-        return { ok: true, sheet: 'subscriptions', subscriptions: [SUB] }
+        return { ok: true, sheet: 'subscriptions', items: [SUB] }
       if (body.action === 'list_items') return { ok: true, sheet: body.sheet, items: [ITEM] }
       return { ok: true }
     })
     const admin = useAdmin()
     expect(await admin.initFromHash('#share=tok')).toBe(true)
     await admin.selectSheet('all')
-    expect(admin.combined.value).toHaveLength(4)
+    expect(admin.combined.value).toHaveLength(5)
     expect(admin.combined.value.map((entry) => entry.sheet)).toEqual([
       'workman',
       'others',
       'room',
+      'apps',
       'subscriptions',
     ])
-    expect(admin.listStatus.value).toBe('4件')
+    expect(admin.listStatus.value).toBe('5件')
   })
 
   it('drops null entries from the combined view instead of ghost rows', async () => {
     routeFetch((body) => {
       if (body.action === 'list_genres') return { ok: true, genres: ['G'] }
       if (body.action === 'list_items' && body.sheet === 'subscriptions')
-        return { ok: true, sheet: 'subscriptions', subscriptions: [SUB] }
+        return { ok: true, sheet: 'subscriptions', items: [SUB] }
       if (body.action === 'list_items')
         return { ok: true, sheet: body.sheet, items: [null, ITEM] }
       return { ok: true }
@@ -135,11 +136,11 @@ describe('useAdmin with deformed list payloads', () => {
     const admin = useAdmin()
     expect(await admin.initFromHash('#share=tok')).toBe(true)
     await admin.selectSheet('all')
-    expect(admin.combined.value).toHaveLength(5)
+    expect(admin.combined.value).toHaveLength(6)
     expect(
       admin.combined.value.every((entry) => entry && typeof entry === 'object'),
     ).toBe(true)
-    expect(admin.listStatus.value).toBe('5件')
+    expect(admin.listStatus.value).toBe('6件')
   })
 
   it('treats a deformed genres payload as no genres', async () => {

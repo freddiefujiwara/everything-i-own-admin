@@ -184,23 +184,23 @@ describe('useAdmin', () => {
   })
 
   it('loads the combined view across every sheet, tagging the source', async () => {
-    const SUBS = [{ row: 2, service: 'NHK', purpose: '', yearly: 100, monthly: 10, ratio: '', url: '', basis: 'yearly' }]
+    const SUBS = [{ row: 2, title: 'NHK', image: '', url: '', price: 100, unit: 1, genre: 'サブスクリプション', comment: '' }]
     routeFetch((body) => {
       if (body.action === 'list_items' && body.sheet === 'subscriptions')
-        return { ok: true, sheet: 'subscriptions', subscriptions: SUBS }
+        return { ok: true, sheet: 'subscriptions', items: SUBS }
       if (body.action === 'list_items') return { ok: true, sheet: body.sheet, items: ITEMS }
       return { ok: true }
     })
     const admin = useAdmin()
     await admin.onCredential(credential({ email: 'owner@example.com' }))
     await admin.selectSheet('all')
-    // workman, variety, others and room return ITEMS each; the
+    // workman, variety, others, room and apps return ITEMS each; the
     // subscriptions sheet returns SUBS.
-    expect(admin.combined.value).toHaveLength(5)
+    expect(admin.combined.value).toHaveLength(6)
     expect(admin.combined.value[0]).toMatchObject({ title: 'A', sheet: 'workman', kind: 'items' })
     expect(admin.combined.value[3]).toMatchObject({ title: 'A', sheet: 'room', kind: 'room' })
-    expect(admin.combined.value[4]).toMatchObject({ service: 'NHK', sheet: 'subscriptions', kind: 'subscriptions' })
-    expect(admin.listStatus.value).toBe('5件')
+    expect(admin.combined.value[5]).toMatchObject({ title: 'NHK', sheet: 'subscriptions', kind: 'items' })
+    expect(admin.listStatus.value).toBe('6件')
   })
 
   it('serves a revisited sheet from the cache without another read', async () => {
@@ -223,7 +223,7 @@ describe('useAdmin', () => {
       if (body.action === 'list_items' && body.sheet === 'workman')
         return { ok: true, sheet: 'workman', items: ITEMS }
       if (body.action === 'list_items' && body.sheet === 'subscriptions')
-        return new Promise((resolve) => pending.push(() => resolve({ ok: true, sheet: 'subscriptions', subscriptions: [] })))
+        return new Promise((resolve) => pending.push(() => resolve({ ok: true, sheet: 'subscriptions', items: [] })))
       if (body.action === 'list_items')
         return new Promise((resolve) => pending.push(() => resolve({ ok: true, sheet: body.sheet, items: ITEMS })))
       return { ok: true }
@@ -233,16 +233,16 @@ describe('useAdmin', () => {
     const before = calls.filter((c) => c.action === 'list_items').length
     const done = admin.selectSheet('all')
     await new Promise((r) => setTimeout(r, 0))
-    // workman comes from the cache; the other four sheets' reads
+    // workman comes from the cache; the other five sheets' reads
     // were all issued before any of them resolved
     const issued = calls.filter((c) => c.action === 'list_items').slice(before)
     expect(new Set(issued.map((c) => c.sheet))).toEqual(
-      new Set(['variety', 'others', 'room', 'subscriptions']),
+      new Set(['variety', 'others', 'room', 'apps', 'subscriptions']),
     )
-    expect(pending).toHaveLength(4)
+    expect(pending).toHaveLength(5)
     pending.forEach((resolve) => resolve())
     await done
-    expect(admin.combined.value).toHaveLength(4)
+    expect(admin.combined.value).toHaveLength(5)
   })
 
   it('reload drops the cache for the current sheet only', async () => {
@@ -261,7 +261,7 @@ describe('useAdmin', () => {
   it('reload in the combined view drops every sheet', async () => {
     const calls = routeFetch((body) => {
       if (body.action === 'list_items' && body.sheet === 'subscriptions')
-        return { ok: true, sheet: 'subscriptions', subscriptions: [] }
+        return { ok: true, sheet: 'subscriptions', items: [] }
       return okHandler(body)
     })
     const admin = useAdmin()
@@ -270,7 +270,7 @@ describe('useAdmin', () => {
     const before = calls.filter((c) => c.action === 'list_items').length
     await admin.reload()
     const reads = calls.filter((c) => c.action === 'list_items').slice(before)
-    expect(new Set(reads.map((c) => c.sheet)).size).toBe(5)
+    expect(new Set(reads.map((c) => c.sheet)).size).toBe(6)
   })
 
   it('refetches a sheet after a mutation despite the cache', async () => {
@@ -299,7 +299,7 @@ describe('useAdmin', () => {
     routeFetch((body) => {
       if (body.action === 'list_items' && body.sheet === 'room') return { ok: false }
       if (body.action === 'list_items' && body.sheet === 'subscriptions')
-        return { ok: true, sheet: 'subscriptions', subscriptions: [] }
+        return { ok: true, sheet: 'subscriptions', items: [] }
       if (body.action === 'list_items') return { ok: true, sheet: body.sheet, items: ITEMS }
       return { ok: true }
     })
@@ -325,7 +325,7 @@ describe('useAdmin', () => {
   it('flags an entry from the combined view through its own sheet', async () => {
     const calls = routeFetch((body) => {
       if (body.action === 'list_items' && body.sheet === 'subscriptions')
-        return { ok: true, sheet: 'subscriptions', subscriptions: [] }
+        return { ok: true, sheet: 'subscriptions', items: [] }
       if (body.action === 'list_items') return { ok: true, sheet: body.sheet, items: ITEMS }
       return { ok: true, row: body.row || 4 }
     })
@@ -469,17 +469,17 @@ describe('useAdmin', () => {
   })
 
   it('loads subscriptions on the subscriptions sheet', async () => {
-    const SUBS = [{ row: 2, service: 'NHK', purpose: 'tv', yearly: 21765, monthly: 1813, ratio: 0.015, url: '', basis: 'yearly' }]
+    const SUBS = [{ row: 2, title: 'NHK', image: '', url: '', price: 21765, unit: 1, genre: 'サブスクリプション', comment: 'tv' }]
     routeFetch((body) => {
       if (body.action === 'list_items' && body.sheet === 'subscriptions')
-        return { ok: true, sheet: 'subscriptions', subscriptions: SUBS }
+        return { ok: true, sheet: 'subscriptions', items: SUBS }
       if (body.action === 'list_items') return { ok: true, sheet: body.sheet, items: ITEMS }
       return { ok: true, genres: [] }
     })
     const admin = useAdmin()
     await admin.onCredential(credential({ email: 'owner@example.com' }))
     await admin.selectSheet('subscriptions')
-    expect(admin.subscriptions.value).toEqual(SUBS)
+    expect(admin.items.value).toEqual(SUBS)
     expect(admin.listStatus.value).toBe('1件')
   })
 

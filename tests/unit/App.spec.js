@@ -15,6 +15,12 @@ const toBase64Url = (obj) =>
 
 const credential = (payload) => `${toBase64Url({ alg: 'RS256' })}.${toBase64Url(payload)}.sig`
 
+const SUBSCRIPTIONS = [
+  { row: 2, title: 'NHK', image: '', url: 'https://www.nhk.or.jp/', price: 21765, unit: 1, genre: 'サブスクリプション', comment: 'テレビ', flag: '整理対象' },
+  { row: 3, title: 'DAZN', image: '', url: '', price: 27600, unit: 1, genre: 'サブスクリプション', comment: '野球' },
+  { row: 4, title: 'PurposeLess', image: '', url: '', price: 3000, unit: 1, genre: 'サブスクリプション', comment: '' },
+]
+
 const ITEMS_BY_SHEET = {
   workman: [
     { row: 2, title: 'Workman A', image: 'https://img.example/a.jpg', url: 'https://example.com/a', price: 1500, unit: 2, genre: '衣料', comment: 'メモ' },
@@ -23,6 +29,8 @@ const ITEMS_BY_SHEET = {
   others: [
     { row: 2, title: 'Other C', image: '', url: '', price: '', unit: '', genre: '旧ジャンル', comment: '' },
   ],
+  apps: [],
+  subscriptions: SUBSCRIPTIONS,
   room: [
     { row: 2, title: 'Room Lamp', image: '', url: 'https://room.rakuten.co.jp/freddiefujiwara/111', price: 3000, unit: 1, genre: '家電にまつわる物', comment: '', flag: '整理対象' },
     { row: 3, title: 'Room Bag', image: '', url: 'https://room.rakuten.co.jp/freddiefujiwara/222', price: 500, unit: 1, genre: '暮らしにまつわる物', comment: '' },
@@ -34,26 +42,12 @@ let handler
 let gisCallback
 let wrapper
 
-const SUBSCRIPTIONS = [
-  { row: 2, service: 'NHK', purpose: 'テレビ', yearly: 21765, monthly: 1814, ratio: 0.015, url: 'https://www.nhk.or.jp/', basis: 'yearly', flag: '整理対象' },
-  { row: 3, service: 'DAZN', purpose: '野球', yearly: 27600, monthly: 2300, ratio: 0.019, url: '', basis: 'monthly' },
-  { row: 4, service: 'PurposeLess', purpose: '', yearly: 3000, monthly: 250, ratio: '', url: '', basis: 'yearly' },
-]
-
 const defaultHandler = (body) => {
   if (body.action === 'exchange_session') {
     return { ok: true, session_token: 'sess-token', expires_at: FUTURE_ISO }
   }
   if (body.action === 'list_genres') {
     return { ok: true, genres: ['衣料', '住まい'] }
-  }
-  if (body.action === 'list_items' && body.sheet === 'subscriptions') {
-    return {
-      ok: true,
-      sheet: 'subscriptions',
-      subscriptions: SUBSCRIPTIONS,
-      ...(body.share_token ? { _share: { expires_at: FUTURE_ISO } } : {}),
-    }
   }
   if (body.action === 'list_items') {
     return {
@@ -213,11 +207,11 @@ describe('App gate and sign-in', () => {
 })
 
 describe('App list interactions', () => {
-  it('shows the cross-sheet tab and the five sheet tabs with their short labels', async () => {
+  it('shows the cross-sheet tab and the six sheet tabs with their short labels', async () => {
     const w = await mountApp()
     await signIn()
     const tabs = w.findAll('.sheet-tabs .builder-tab')
-    expect(tabs.map((t) => t.text())).toEqual(['すべて', 'ワークマン', 'ダイソー', 'その他', 'ROOM', 'サブスク'])
+    expect(tabs.map((t) => t.text())).toEqual(['すべて', 'ワークマン', 'ダイソー', 'その他', 'ROOM', 'アプリ', 'サブスク'])
   })
 
   it('switches sheets and reloads', async () => {
@@ -555,7 +549,7 @@ describe('App share sessions and chrome', () => {
 })
 
 
-describe('App v2: genre dropdown, form delete, subscriptions', () => {
+describe('App v2: genre dropdown, form delete, subscriptions as items', () => {
   it('offers the genres as a dropdown and submits the chosen one', async () => {
     const w = await mountApp()
     await signIn()
@@ -599,39 +593,36 @@ describe('App v2: genre dropdown, form delete, subscriptions', () => {
     expect(w.find('#f-title').exists()).toBe(true)
   })
 
-  it('lists subscriptions on their pill with the cost line', async () => {
+  it('lists subscriptions on their pill like items', async () => {
     const w = await mountApp()
     await signIn()
     const subPill = w.findAll('.sheet-tabs .builder-tab').find((t) => t.text() === 'サブスク')
     await subPill.trigger('click')
     await flushPromises()
-    expect(w.text()).toContain('登録中のサブスクリプション')
+    expect(w.text()).toContain('登録中のアイテム')
     expect(w.text()).toContain('NHK')
-    expect(w.text()).toContain('年 ¥21,765 / 月 ¥1,814 / 1.5%')
+    expect(w.text()).toContain('¥21,765 / サブスクリプション / テレビ')
     expect(w.text()).toContain('DAZN')
   })
 
-  it('creates a subscription with the monthly basis', async () => {
+  it('creates a subscription through the item form', async () => {
     const w = await mountApp()
     await signIn()
     await w.findAll('.main-tab')[1].trigger('click')
     const pills = w.findAll('.builder-tab')
     await pills[pills.length - 1].trigger('click')
     await flushPromises()
-    await w.find('#f-service').setValue('NewSub')
-    await w.find('#f-purpose').setValue('学習')
-    const basisTabs = w.findAll('.builder-tab')
-    await basisTabs[basisTabs.length - 1].trigger('click')
-    await w.find('#f-amount').setValue('1500')
-    await w.find('#f-sub-url').setValue('https://newsub.example/')
+    await w.find('#f-title').setValue('NewSub')
+    await w.find('#f-comment').setValue('学習')
+    await w.find('#f-url').setValue('https://newsub.example/')
     await w.find('.post-button').trigger('click')
     await flushPromises()
     const create = calls.find((c) => c.action === 'create_item' && c.sheet === 'subscriptions')
     expect(create).toBeTruthy()
-    expect(create.item).toMatchObject({ service: 'NewSub', purpose: '学習', basis: 'monthly', amount: 1500, url: 'https://newsub.example/' })
+    expect(create.item).toMatchObject({ title: 'NewSub', comment: '学習', url: 'https://newsub.example/' })
   })
 
-  it('edits a subscription with its basis amount prefilled', async () => {
+  it('edits a subscription with its price prefilled', async () => {
     const w = await mountApp()
     await signIn()
     const subPill = w.findAll('.sheet-tabs .builder-tab').find((t) => t.text() === 'サブスク')
@@ -639,15 +630,14 @@ describe('App v2: genre dropdown, form delete, subscriptions', () => {
     await flushPromises()
     const editButtons = w.findAll('button').filter((b) => b.attributes('aria-label') === '編集')
     await editButtons[1].trigger('click')
-    expect(w.find('#f-service').element.value).toBe('DAZN')
-    expect(w.find('#f-amount').element.value).toBe('2300')
-    const basisTabs = w.findAll('.builder-tab')
-    await basisTabs[0].trigger('click')
-    await w.find('#f-amount').setValue('24000')
+    expect(w.find('#f-title').element.value).toBe('DAZN')
+    const priceInput = w.findAll('input[type="number"]')[0]
+    expect(priceInput.element.value).toBe('27600')
+    await priceInput.setValue('24000')
     await w.find('.post-button').trigger('click')
     await flushPromises()
     const update = calls.find((c) => c.action === 'update_item' && c.sheet === 'subscriptions')
-    expect(update).toMatchObject({ row: 3, item: { service: 'DAZN', basis: 'yearly', amount: 24000 } })
+    expect(update).toMatchObject({ row: 3, item: { title: 'DAZN', price: 24000 } })
   })
 })
 
@@ -675,6 +665,24 @@ describe('App v2 coverage: fallbacks and remaining branches', () => {
     await w.find('.post-button').trigger('click')
     await flushPromises()
     expect(calls.find((c) => c.action === 'create_item').item.genre).toBe('')
+  })
+
+  it('keeps a blank genre when switching sheets on the form without genres', async () => {
+    handler = (body) =>
+      body.action === 'list_genres' ? { ok: false, error: 'down' } : defaultHandler(body)
+    const w = await mountApp()
+    await signIn()
+    await w.findAll('.main-tab')[1].trigger('click')
+    const formPills = w.findAll('section .builder-tab')
+    await formPills[2].trigger('click')
+    await flushPromises()
+    expect(w.find('#f-genre').findAll('option')).toHaveLength(0)
+    await w.find('#f-title').setValue('切替後ジャンルなし商品')
+    await w.find('.post-button').trigger('click')
+    await flushPromises()
+    const create = calls.find((c) => c.action === 'create_item')
+    expect(create.sheet).toBe('others')
+    expect(create.item.genre).toBe('')
   })
 
   it('shows the generic notice when a list delete fails without a reason', async () => {
@@ -719,7 +727,7 @@ describe('App v2 coverage: fallbacks and remaining branches', () => {
     await subPill.trigger('click')
     await flushPromises()
     await w.findAll('button').find((b) => b.attributes('aria-label') === '編集').trigger('click')
-    expect(w.text()).toContain('サブスクリプションを編集')
+    expect(w.text()).toContain('アイテムを編集')
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const deleteButton = w.findAll('button').find((b) => b.text() === '削除する')
     await deleteButton.trigger('click')
@@ -896,7 +904,7 @@ describe('App tidy-up flags', () => {
     await flushPromises()
     expect(w.text()).toContain('新しいアイテム')
     const formPills = w.findAll('.sheet-tabs .builder-tab')
-    expect(formPills.map((t) => t.text())).toEqual(['ワークマン', 'ダイソー', 'その他', 'サブスク'])
+    expect(formPills.map((t) => t.text())).toEqual(['ワークマン', 'ダイソー', 'その他', 'アプリ', 'サブスク'])
     // the form opens on the workman sheet (served from the cache,
     // so no fresh read is issued for the switch)
     expect(formPills.find((t) => t.text() === 'ワークマン').classes()).toContain('active')

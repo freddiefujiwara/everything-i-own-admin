@@ -11,11 +11,11 @@ describe('constants', () => {
   })
 
   it('lists the sheets with the ROOM tab among them', () => {
-    expect(SHEETS.map((s) => s.key)).toEqual(['workman', 'variety', 'others', 'room', 'subscriptions'])
+    expect(SHEETS.map((s) => s.key)).toEqual(['workman', 'variety', 'others', 'room', 'apps', 'subscriptions'])
   })
 
   it('gives every sheet a short tab label for the one-row tab bar', () => {
-    expect(SHEETS.map((s) => s.tabLabel)).toEqual(['ワークマン', 'ダイソー', 'その他', 'ROOM', 'サブスク'])
+    expect(SHEETS.map((s) => s.tabLabel)).toEqual(['ワークマン', 'ダイソー', 'その他', 'ROOM', 'アプリ', 'サブスク'])
   })
 
   it('defines the cross-sheet tab outside the sheets', () => {
@@ -23,8 +23,9 @@ describe('constants', () => {
     expect(SHEETS.map((s) => s.key)).not.toContain('all')
   })
 
-  it('marks the subscriptions sheet and the read-only ROOM tab with their own kinds', () => {
-    expect(sheetKind('subscriptions')).toBe('subscriptions')
+  it('marks only the read-only ROOM tab with its own kind', () => {
+    expect(sheetKind('subscriptions')).toBe('items')
+    expect(sheetKind('apps')).toBe('items')
     expect(sheetKind('room')).toBe('room')
     expect(sheetKind('workman')).toBe('items')
     expect(sheetKind('unknown-key')).toBe('items')

@@ -2,15 +2,13 @@ import { describe, expect, it } from 'vitest'
 import {
   filterFlagged,
   formFromItem,
-  formFromSubscription,
   formatPrice,
   itemMeta,
   shareLinkView,
-  subscriptionCost,
 } from '../../src/utils/admin.js'
 
 // Abnormal cases for the shaping layer. The everything-i-own-gas /exec
-// payload is trusted to be item/subscription-shaped, but a deformed
+// payload is trusted to be item-shaped, but a deformed
 // row (a missing entry, a number where text is expected, amounts
 // arriving as strings) must degrade to blanks instead of throwing
 // on the way to the screen.
@@ -33,24 +31,6 @@ describe('admin utils with deformed entries', () => {
     const blank = { title: '', image: '', url: '', price: '', unit: '', genre: '', comment: '' }
     expect(formFromItem(null)).toEqual(blank)
     expect(formFromItem(undefined)).toEqual(blank)
-  })
-
-  it('formFromSubscription of a missing entry is the blank yearly form', () => {
-    const blank = { service: '', purpose: '', basis: 'yearly', amount: '', url: '' }
-    expect(formFromSubscription(null)).toEqual(blank)
-    expect(formFromSubscription(undefined)).toEqual(blank)
-  })
-
-  it('subscriptionCost of a missing entry is blank', () => {
-    expect(subscriptionCost(null)).toBe('')
-    expect(subscriptionCost(undefined)).toBe('')
-  })
-
-  it('subscriptionCost tolerates amounts and ratio arriving as strings', () => {
-    expect(subscriptionCost({ yearly: '21765', monthly: '1813', ratio: '0.015' })).toBe(
-      '年 ¥21,765 / 月 ¥1,813 / 1.5%',
-    )
-    expect(subscriptionCost({ yearly: {}, monthly: [], ratio: 'abc' })).toBe('')
   })
 
   it('filterFlagged treats a non-list as an empty list', () => {
