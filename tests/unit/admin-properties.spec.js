@@ -3,11 +3,9 @@ import fc from 'fast-check'
 import {
   filterFlagged,
   formFromItem,
-  formFromSubscription,
   formatPrice,
   isFlagged,
   itemMeta,
-  subscriptionCost,
 } from '../../src/utils/admin.js'
 import {
   buildShareUrl,
@@ -136,58 +134,6 @@ describe('form mapping properties', () => {
     )
   })
 
-  it('formFromSubscription normalizes the basis and picks its amount side', () => {
-    fc.assert(
-      fc.property(
-        fc.record({
-          service: valueArb,
-          purpose: valueArb,
-          basis: fc.oneof(fc.constant('monthly'), fc.constant('yearly'), fc.string(), fc.constant(null)),
-          monthly: valueArb,
-          yearly: valueArb,
-          url: valueArb,
-        }),
-        (sub) => {
-          const form = formFromSubscription(sub)
-          const basis = sub.basis === 'monthly' ? 'monthly' : 'yearly'
-          expect(form.basis).toBe(basis)
-          expect(form.amount).toEqual(basis === 'monthly' ? (sub.monthly ?? '') : (sub.yearly ?? ''))
-        },
-      ),
-      NUM_RUNS,
-    )
-  })
-})
-
-describe('subscriptionCost properties', () => {
-  const amountArb = fc.oneof(fc.integer({ min: 0 }), fc.constant(''), fc.constant(null))
-
-  it('never leaks NaN/undefined and conserves the formatted amounts', () => {
-    fc.assert(
-      fc.property(
-        fc.record({
-          yearly: amountArb,
-          monthly: amountArb,
-          ratio: fc.oneof(fc.double(), fc.constant('')),
-        }),
-        (sub) => {
-          const out = subscriptionCost(sub)
-          expect(typeof out).toBe('string')
-          expect(out.includes('NaN')).toBe(false)
-          expect(out.includes('undefined')).toBe(false)
-          const yearly = formatPrice(sub.yearly)
-          if (yearly) {
-            expect(out.includes(`年 ${yearly}`)).toBe(true)
-          }
-          const monthly = formatPrice(sub.monthly)
-          if (monthly) {
-            expect(out.includes(`月 ${monthly}`)).toBe(true)
-          }
-        },
-      ),
-      NUM_RUNS,
-    )
-  })
 })
 
 describe('share helper properties', () => {

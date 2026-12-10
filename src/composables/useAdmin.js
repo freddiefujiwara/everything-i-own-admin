@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { API_URL, SHEETS, sheetKind } from '../constants/app.js'
+import { API_URL, SHEETS } from '../constants/app.js'
 import { callApi } from '../api.js'
 import { decodeJwtPayload } from '../auth.js'
 import { parseShareToken } from '../share.js'
@@ -32,7 +32,6 @@ export function useAdmin() {
   const shareExpiresAt = ref('')
   const currentSheet = ref(SHEETS[0].key)
   const items = ref([])
-  const subscriptions = ref([])
   const combined = ref([])
   const genres = ref([])
   const loading = ref(false)
@@ -129,27 +128,16 @@ export function useAdmin() {
     }
     const entries = []
     for (const { sheet, res } of results) {
-      if (sheet.kind === 'subscriptions') {
-        entries.push(
-          ...asEntries(res.subscriptions).map((sub) => ({
-            ...sub,
-            sheet: sheet.key,
-            kind: sheet.kind,
-          })),
-        )
-      } else {
-        entries.push(
-          ...asEntries(res.items).map((item) => ({ ...item, sheet: sheet.key, kind: sheet.kind })),
-        )
-      }
+      entries.push(
+        ...asEntries(res.items).map((item) => ({ ...item, sheet: sheet.key, kind: sheet.kind })),
+      )
     }
     combined.value = entries
     listStatus.value = `${entries.length}件`
     return { ok: true }
   }
 
-  // Load the current sheet's rows: items for the item sheets,
-  // subscriptions for the subscriptions sheet. While a load is in
+  // Load the current sheet's rows. While a load is in
   // flight, `loading` is true so the page can hide the previous
   // sheet's rows instead of leaving them on screen.
   const loadItems = async () => {
@@ -166,13 +154,8 @@ export function useAdmin() {
         listStatus.value = res.error || '読み込みに失敗しました'
         return res
       }
-      if (sheetKind(currentSheet.value) === 'subscriptions') {
-        subscriptions.value = asEntries(res.subscriptions)
-        listStatus.value = `${subscriptions.value.length}件`
-      } else {
-        items.value = asEntries(res.items)
-        listStatus.value = `${items.value.length}件`
-      }
+      items.value = asEntries(res.items)
+      listStatus.value = `${items.value.length}件`
       return res
     } catch (err) {
       listStatus.value = '読み込みに失敗しました'
@@ -378,7 +361,6 @@ export function useAdmin() {
     shareExpiresAt,
     currentSheet,
     items,
-    subscriptions,
     combined,
     genres,
     loading,

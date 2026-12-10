@@ -7,9 +7,9 @@
       :current="currentSheet"
       @select="$emit('sheet', $event)"
     />
-    <p v-else class="meta">{{ sheetLabel(currentSheet) }}{{ isSub ? 'を編集中' : 'のアイテムを編集中' }}</p>
+    <p v-else class="meta">{{ sheetLabel(currentSheet) }}のアイテムを編集中</p>
 
-    <template v-if="!isSub">
+    <template>
       <label class="form-label" for="f-title">商品名</label>
       <input id="f-title" v-model="form.title" type="text" />
       <label class="form-label" for="f-image">画像URL</label>
@@ -28,39 +28,6 @@
       <textarea id="f-comment" v-model="form.comment" rows="3"></textarea>
     </template>
 
-    <template v-else>
-      <label class="form-label" for="f-service">サービス名</label>
-      <input id="f-service" v-model="form.service" type="text" />
-      <label class="form-label" for="f-purpose">用途</label>
-      <input id="f-purpose" v-model="form.purpose" type="text" />
-      <label class="form-label">入力方法</label>
-      <div class="builder-tabs" role="tablist" aria-label="入力方法">
-        <button
-          type="button"
-          class="builder-tab"
-          :class="{ active: form.basis === 'yearly' }"
-          role="tab"
-          :aria-selected="form.basis === 'yearly'"
-          @click="form.basis = 'yearly'"
-        >
-          年額で入力
-        </button>
-        <button
-          type="button"
-          class="builder-tab"
-          :class="{ active: form.basis === 'monthly' }"
-          role="tab"
-          :aria-selected="form.basis === 'monthly'"
-          @click="form.basis = 'monthly'"
-        >
-          月額で入力
-        </button>
-      </div>
-      <label class="form-label" for="f-amount">{{ form.basis === 'monthly' ? '月額' : '年額' }}</label>
-      <input id="f-amount" v-model="form.amount" type="number" min="0" />
-      <label class="form-label" for="f-sub-url">URL</label>
-      <input id="f-sub-url" v-model="form.url" type="url" />
-    </template>
 
     <div class="composer-row">
       <span class="meta">{{ formStatus }}</span>
@@ -88,7 +55,6 @@ import { sheetLabel } from '../utils/admin.js'
 defineProps({
   form: { type: Object, required: true },
   title: { type: String, required: true },
-  isSub: { type: Boolean, required: true },
   editing: { type: Boolean, required: true },
   sheets: { type: Array, required: true },
   currentSheet: { type: String, required: true },

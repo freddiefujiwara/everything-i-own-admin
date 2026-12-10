@@ -7,10 +7,8 @@ import ItemRow from './components/ItemRow.vue'
 import SheetTabs from './components/SheetTabs.vue'
 import {
   emptyItem,
-  emptySubscription,
   filterFlagged,
   formFromItem,
-  formFromSubscription,
   shareLinkView,
 } from './utils/admin.js'
 import { THEME_KEY, applyTheme, nextTheme, resolveTheme } from './theme.js'
@@ -28,7 +26,6 @@ const {
   shareExpiresAt,
   currentSheet,
   items,
-  subscriptions,
   combined,
   genres,
   loading,
@@ -60,10 +57,7 @@ const shareBanner = computed(() => {
 })
 
 // --- Entry form (登録 tab doubles as the edit form) ---
-// The form shape follows the current sheet's kind: item fields for
-// the item sheets, subscription fields for the subscriptions sheet.
-const isSubForm = computed(() => sheetKind(currentSheet.value) === 'subscriptions')
-const blankForm = () => (isSubForm.value ? emptySubscription() : emptyItem())
+const blankForm = () => emptyItem()
 const form = ref(emptyItem())
 const editingRow = ref(null)
 // True while an edit opened from the cross-sheet (すべて) view is
@@ -100,7 +94,7 @@ const openCreate = async () => {
   }
   editingRow.value = null
   form.value = blankForm()
-  if (!isSubForm.value && genres.value.length > 0) {
+  if (genres.value.length > 0) {
     form.value.genre = genres.value[0]
   }
   formStatus.value = ''
@@ -116,7 +110,7 @@ const openEdit = async (entry) => {
     await admin.selectSheet(entry.sheet)
   }
   editingRow.value = entry.row
-  form.value = isSubForm.value ? formFromSubscription(entry) : formFromItem(entry)
+  form.value = formFromItem(entry)
   formStatus.value = ''
   tab.value = 'form'
 }
@@ -136,14 +130,13 @@ const cancelEdit = async () => {
   tab.value = 'list'
 }
 
-// Switching sheets from the create form resets the form to the new
-// sheet kind's blank shape.
+// Switching sheets from the create form resets the form.
 // The form's sheet pills render only in create mode, so switching
 // sheets there always resets the form.
 const onFormSheet = async (key) => {
   await admin.selectSheet(key)
   form.value = blankForm()
-  if (!isSubForm.value && genres.value.length > 0) {
+  if (genres.value.length > 0) {
     form.value.genre = genres.value[0]
   }
 }
@@ -180,7 +173,7 @@ const remove = async (entry) => {
   // Combined-view entries carry their own sheet and kind; per-sheet
   // rows fall back to the current sheet.
   const sheet = entry.sheet || currentSheet.value
-  const name = sheet === 'subscriptions' ? entry.service : entry.title
+  const name = entry.title
   if (!window.confirm(`「${name}」を削除しますか？`)) {
     return
   }
@@ -190,7 +183,7 @@ const remove = async (entry) => {
 
 // The edit form carries its own delete button, mirroring the list.
 const removeFromForm = async () => {
-  const name = isSubForm.value ? form.value.service : form.value.title
+  const name = form.value.title
   if (!window.confirm(`「${name}」を削除しますか？`)) {
     return
   }
@@ -210,9 +203,6 @@ const removeFromForm = async () => {
 // The list filter: 整理対象のみ narrows the current sheet's rows to
 // the flagged ones.
 const visibleItems = computed(() => filterFlagged(items.value, flagOnly.value))
-const visibleSubscriptions = computed(() =>
-  filterFlagged(subscriptions.value, flagOnly.value),
-)
 const visibleCombined = computed(() => filterFlagged(combined.value, flagOnly.value))
 
 const toggleFlag = async (entry) => {
@@ -222,20 +212,15 @@ const toggleFlag = async (entry) => {
   }
 }
 
-const formTitle = computed(() => {
-  if (isSubForm.value) {
-    return editingRow.value === null ? '新しいサブスクリプション' : 'サブスクリプションを編集'
-  }
-  return editingRow.value === null ? '新しいアイテム' : 'アイテムを編集'
-})
+const formTitle = computed(() =>
+  editingRow.value === null ? '新しいアイテム' : 'アイテムを編集',
+)
 
 const listTitle = computed(() => {
   if (currentSheet.value === 'all') {
     return 'すべての持ち物・サブスクリプション'
   }
-  return sheetKind(currentSheet.value) === 'subscriptions'
-    ? '登録中のサブスクリプション'
-    : '登録中のアイテム'
+  return '登録中のアイテム'
 })
 
 // --- Share link management (owner only, same as the alarm site) ---
@@ -491,7 +476,6 @@ const onLogout = () => {
             v-for="entry in visibleCombined"
             :key="`${entry.sheet}:${entry.row}`"
             :entry="entry"
-            :sub="entry.kind === 'subscriptions'"
             sheet-badge
             :editable="entry.sheet !== 'room'"
             @toggle-flag="toggleFlag"
@@ -499,23 +483,12 @@ const onLogout = () => {
             @remove="remove"
           />
         </div>
-        <div v-else-if="sheetKind(currentSheet) !== 'subscriptions'">
+        <div v-else>
           <ItemRow
             v-for="item in visibleItems"
             :key="item.row"
             :entry="item"
             :editable="sheetKind(currentSheet) !== 'room'"
-            @toggle-flag="toggleFlag"
-            @edit="openEdit"
-            @remove="remove"
-          />
-        </div>
-        <div v-else>
-          <ItemRow
-            v-for="sub in visibleSubscriptions"
-            :key="sub.row"
-            :entry="sub"
-            sub
             @toggle-flag="toggleFlag"
             @edit="openEdit"
             @remove="remove"
@@ -530,7 +503,6 @@ const onLogout = () => {
         v-if="phase === 'ready' && tab === 'form'"
         :form="form"
         :title="formTitle"
-        :is-sub="isSubForm"
         :editing="editingRow !== null"
         :sheets="formSheets"
         :current-sheet="currentSheet"

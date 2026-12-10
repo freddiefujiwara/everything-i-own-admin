@@ -1,16 +1,6 @@
 <template>
   <div class="alarm-row" :class="{ flagged: Boolean(entry.flag) }">
-    <div v-if="sub" class="item-main">
-      <div>
-        <div class="item-title"><a v-if="entry.url" class="item-link" :href="entry.url" target="_blank" rel="noopener noreferrer">{{ name }}</a><template v-else>{{ name }}</template><span v-if="sheetBadge" class="sheet-badge">{{ sheetLabel(entry.sheet) }}</span><template v-else></template><span v-if="entry.flag" class="flag-badge">整理対象</span><template v-else></template></div>
-        <div v-if="entry.purpose" class="alarm-commands">{{ entry.purpose }}</div>
-        <template v-else></template>
-        <div class="alarm-commands">{{ subscriptionCost(entry) }}</div>
-        <div v-if="entry.url" class="alarm-commands">{{ entry.url }}</div>
-        <template v-else></template>
-      </div>
-    </div>
-    <div v-else class="item-main">
+    <div class="item-main">
       <img
         class="item-thumb"
         :src="entry.image || FALLBACK_IMAGE_URL"
@@ -66,17 +56,16 @@
 <script setup>
 import { computed } from 'vue'
 import { FALLBACK_IMAGE_URL } from '../constants/app.js'
-import { itemMeta, sheetLabel, subscriptionCost } from '../utils/admin.js'
+import { itemMeta, sheetLabel } from '../utils/admin.js'
 
 const props = defineProps({
   entry: { type: Object, required: true },
-  sub: { type: Boolean, default: false },
   sheetBadge: { type: Boolean, default: false },
   editable: { type: Boolean, default: true },
 })
 defineEmits(['toggle-flag', 'edit', 'remove'])
 
-const name = computed(() => (props.sub ? props.entry.service : props.entry.title))
+const name = computed(() => props.entry.title)
 
 const onThumbError = (event) => {
   const img = event.target

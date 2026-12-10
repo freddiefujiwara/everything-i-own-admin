@@ -5,19 +5,20 @@ export const FALLBACK_IMAGE_URL = 'https://tshop.r10s.jp/rukusu/cabinet/images/j
 
 // The sheets the admin manages. The room sheet is rewritten by the
 // Rakuten ROOM sync, so its tab is read-only (kind 'room'): entries
-// there can only be flagged as tidy-up targets, never edited. The
-// subscriptions sheet has a different column shape, marked by its
-// kind. Labels are the names the owner uses for each sheet; the tab
-// labels are short forms so all five tabs fit on one row.
+// there can only be flagged as tidy-up targets, never edited. Every
+// other sheet shares the item columns. Labels are the names the
+// owner uses for each sheet; the tab labels are short forms so all
+// the tabs fit on one row.
 export const SHEETS = [
   { key: 'workman', label: 'ワークマン', tabLabel: 'ワークマン', kind: 'items' },
   { key: 'variety', label: 'ダイソー・100均', tabLabel: 'ダイソー', kind: 'items' },
   { key: 'others', label: 'その他', tabLabel: 'その他', kind: 'items' },
   { key: 'room', label: '楽天ROOM', tabLabel: 'ROOM', kind: 'room' },
-  { key: 'subscriptions', label: 'サブスクリプション', tabLabel: 'サブスク', kind: 'subscriptions' },
+  { key: 'apps', label: 'アプリ', tabLabel: 'アプリ', kind: 'items' },
+  { key: 'subscriptions', label: 'サブスクリプション', tabLabel: 'サブスク', kind: 'items' },
 ]
 
-// The kind ('items' | 'room' | 'subscriptions') of a sheet key.
+// The kind ('items' | 'room') of a sheet key.
 export function sheetKind(key) {
   return SHEETS.find((sheet) => sheet.key === key)?.kind ?? 'items'
 }
