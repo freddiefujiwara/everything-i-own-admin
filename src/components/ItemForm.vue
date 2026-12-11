@@ -9,22 +9,24 @@
     />
     <p v-else class="meta">{{ sheetLabel(currentSheet) }}のアイテムを編集中</p>
 
-    <label class="form-label" for="f-title">商品名</label>
-    <input id="f-title" v-model="form.title" type="text" />
-    <label class="form-label" for="f-image">画像URL</label>
-    <input id="f-image" v-model="form.image" type="url" />
-    <label class="form-label" for="f-url">商品URL</label>
-    <input id="f-url" v-model="form.url" type="url" />
-    <div class="field-row">
-      <label>価格 <input v-model="form.price" type="number" min="0" /></label>
-      <label>個数 <input v-model="form.unit" type="number" min="1" /></label>
-    </div>
-    <label class="form-label" for="f-genre">ジャンル</label>
-    <select id="f-genre" v-model="form.genre">
-      <option v-for="genre in genreOptions" :key="genre" :value="genre">{{ genre }}</option>
-    </select>
-    <label class="form-label" for="f-comment">コメント</label>
-    <textarea id="f-comment" v-model="form.comment" rows="3"></textarea>
+    <template>
+      <label class="form-label" for="f-title">商品名</label>
+      <input id="f-title" v-model="form.title" type="text" />
+      <label class="form-label" for="f-image">画像URL</label>
+      <input id="f-image" v-model="form.image" type="url" />
+      <label class="form-label" for="f-url">商品URL</label>
+      <input id="f-url" v-model="form.url" type="url" />
+      <div class="field-row">
+        <label>価格 <input v-model="form.price" type="number" min="0" /></label>
+        <label>個数 <input v-model="form.unit" type="number" min="1" /></label>
+      </div>
+      <label class="form-label" for="f-genre">ジャンル</label>
+      <select id="f-genre" v-model="form.genre">
+        <option v-for="genre in genreOptions" :key="genre" :value="genre">{{ genre }}</option>
+      </select>
+      <label class="form-label" for="f-comment">コメント</label>
+      <textarea id="f-comment" v-model="form.comment" rows="3"></textarea>
+    </template>
 
 
     <div class="composer-row">
