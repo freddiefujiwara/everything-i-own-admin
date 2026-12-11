@@ -1378,24 +1378,6 @@ describe('App URL routes', () => {
     expect(w.text()).toContain('Workman A')
   })
 
-  it('reopens the edit form on popstate when the history state matches', async () => {
-    const w = await mountApp()
-    await signIn()
-    window.history.pushState(
-      { edit: { sheet: 'workman', row: 2, title: 'Workman A' } },
-      '',
-      '/',
-    )
-    window.dispatchEvent(
-      new PopStateEvent('popstate', {
-        state: { edit: { sheet: 'workman', row: 2, title: 'Workman A' } },
-      }),
-    )
-    await flushPromises()
-    expect(w.text()).toContain('アイテムを編集')
-    expect(w.find('#f-title').element.value).toBe('Workman A')
-  })
-
   it('does not reopen the form when the row now holds another item', async () => {
     const w = await mountApp()
     await signIn()
@@ -1412,28 +1394,6 @@ describe('App URL routes', () => {
     await flushPromises()
     expect(w.text()).not.toContain('アイテムを編集')
     expect(w.find('#f-title').exists()).toBe(false)
-  })
-
-  it('reopens the form on popstate for an item without a title', async () => {
-    handler = (body) =>
-      body.action === 'list_items' && body.sheet === 'workman'
-        ? { ok: true, sheet: 'workman', items: [{ row: 2, image: '', url: '', price: '', unit: 1, genre: '', comment: '' }] }
-        : defaultHandler(body)
-    const w = await mountApp()
-    await signIn()
-    window.history.pushState(
-      { edit: { sheet: 'workman', row: 2, title: '' } },
-      '',
-      '/',
-    )
-    window.dispatchEvent(
-      new PopStateEvent('popstate', {
-        state: { edit: { sheet: 'workman', row: 2, title: '' } },
-      }),
-    )
-    await flushPromises()
-    expect(w.text()).toContain('アイテムを編集')
-    expect(w.find('#f-title').element.value).toBe('')
   })
 
   it('opens the edit form for an item without a title from the list', async () => {
@@ -1453,23 +1413,24 @@ describe('App URL routes', () => {
     expect(window.location.pathname).toBe('/')
   })
 
-  it('does not reopen the form for a history state from another sheet or a bad row', async () => {
+  it('never restores an individual edit on popstate, even with a matching state', async () => {
+    // history.state に残った編集情報は使わない: 戻る/進むは常に
+    // アイテムを選ばない画面へ解決する (同名アイテムの誤復元を防ぐ)。
     const w = await mountApp()
     await signIn()
+    window.history.pushState(
+      { edit: { sheet: 'workman', row: 2, title: 'Workman A' } },
+      '',
+      '/',
+    )
     window.dispatchEvent(
       new PopStateEvent('popstate', {
-        state: { edit: { sheet: 'variety', row: 2, title: 'Workman A' } },
+        state: { edit: { sheet: 'workman', row: 2, title: 'Workman A' } },
       }),
     )
     await flushPromises()
     expect(w.text()).not.toContain('アイテムを編集')
-    window.dispatchEvent(
-      new PopStateEvent('popstate', {
-        state: { edit: { sheet: 'workman', row: 'two', title: 'Workman A' } },
-      }),
-    )
-    await flushPromises()
-    expect(w.text()).not.toContain('アイテムを編集')
+    expect(w.text()).toContain('Workman A')
   })
 
   it('restores state on popstate', async () => {

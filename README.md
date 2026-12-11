@@ -23,9 +23,9 @@ by the Rakuten ROOM sync and is not editable here.
     app: the spreadsheet has no stable item ID and row numbers
     shift, so no persistent per-item URL is written and an old
     /edit/... link falls back to the sheet's list without opening
-    an item. While a form is open, back/forward still closes and
-    reopens it, and the history entry reopens an item only when its
-    sheet, row and name all still match the current list.
+    an item. Editing is session-only: opening a form adds no
+    history entry and no item state, so back/forward and reload
+    always resolve to a non-item view without restoring an edit.
 -   Google sign-in restricted to the owner's account, plus temporary
     access links (one month) issued by the owner, the same scheme as
     the alarm, health and tweet admin sites.

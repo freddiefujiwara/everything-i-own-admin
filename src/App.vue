@@ -54,20 +54,6 @@ const routeState = () => ({
   flagged: flagOnly.value,
 })
 
-// 編集中だけ履歴エントリの state に、開いたアイテムの所在
-// (シート・行・開いた時点の名前) を残す。URL には載せない。
-// 戻る/進むで編集画面へ戻るとき、この 3 つが現在の一覧と
-// 一致するときだけフォームを開き直す (ずれていたら開かない)。
-const historyState = () =>
-  tab.value === 'form' && editingRow.value !== null
-    ? {
-        edit: {
-          sheet: currentSheet.value,
-          row: editingRow.value,
-          title: editingTitle.value,
-        },
-      }
-    : null
 
 // 画面状態を URL へ写す。タブ切り替えなどユーザーによる遷移では
 // 履歴を積み (push)、起動時の復元や popstate の後の正規化では
@@ -83,20 +69,18 @@ const syncUrl = (push) => {
     window.location.hash
   const current =
     window.location.pathname + window.location.search + window.location.hash
-  const state = historyState()
-  // 編集中はパスが一覧と同じでも履歴を積む: 「戻る」で
-  // フォームを閉じられるようにするため。
-  const editing = state !== null
-  if (url === current && !(push && editing)) {
-    // 履歴を足さない遷移 (フォームを閉じた等) は state だけ
-    // 現在のエントリに反映し、古い編集 state を残さない。
-    window.history.replaceState(state, '', url)
+  // 編集中は履歴を積まない: 個別アイテムを指す状態は URL にも
+  // 履歴エントリの state にも残さず、戻る/進む/リロードは
+  // 常に一覧などアイテムを選ばない画面へ解決する。
+  const editing = tab.value === 'form' && editingRow.value !== null
+  if (url === current || editing) {
+    window.history.replaceState(null, '', url)
     return
   }
   if (push) {
-    window.history.pushState(state, '', url)
+    window.history.pushState(null, '', url)
   } else {
-    window.history.replaceState(state, '', url)
+    window.history.replaceState(null, '', url)
   }
 }
 
@@ -145,39 +129,14 @@ const applyRoute = async (pathname) => {
   tab.value = 'form'
 }
 
-// 戻る/進むで編集画面へ戻る。履歴エントリに残した所在
-// (シート・行・名前) が現在の一覧と一致するときだけフォームを
-// 開き直す。行だけでは選び直さない (一覧が変わっていたら閉じる)。
-const restoreEditFromHistory = (edit) => {
-  if (
-    !edit ||
-    edit.sheet !== currentSheet.value ||
-    !Number.isInteger(edit.row)
-  ) {
-    return
-  }
-  const entry = items.value.find(
-    (item) => item.row === edit.row && String(item.title ?? '') === edit.title,
-  )
-  if (!entry) {
-    return
-  }
-  editFromAll.value = false
-  editingRow.value = entry.row
-  editingTitle.value = String(entry.title ?? '')
-  form.value = formFromItem(entry)
-  formStatus.value = ''
-  tab.value = 'form'
-}
 
 // 戻る/進む: URL から状態を復元し、正規形と違えば replace で
 // そろえる (履歴は足さない)。
-const onPopState = async (event) => {
+const onPopState = async () => {
   if (phase.value !== 'ready') {
     return
   }
   await applyRoute(window.location.pathname)
-  restoreEditFromHistory(event.state && event.state.edit)
   syncUrl(false)
 }
 
@@ -213,7 +172,6 @@ const form = ref(emptyItem())
 const editingRow = ref(null)
 // 開いた時点のアイテム名。編集 URL (edit/<sheet>/<row>/<title>) の
 // 名札で、復元時にその行がまだ同じアイテムか確かめる。
-const editingTitle = ref(null)
 // True while an edit opened from the cross-sheet (すべて) view is
 // in flight: the form works on the entry's own sheet and returns
 // to the cross-sheet view when it closes.
@@ -265,7 +223,6 @@ const openEdit = async (entry) => {
     await admin.selectSheet(entry.sheet)
   }
   editingRow.value = entry.row
-  editingTitle.value = String(entry.title ?? '')
   form.value = formFromItem(entry)
   formStatus.value = ''
   tab.value = 'form'
