@@ -253,6 +253,78 @@ describe('App list interactions', () => {
     await flushPromises()
     expect(calls.find((c) => c.action === 'delete_item')).toBeUndefined()
   })
+
+  it('keeps the list on screen and pauses row actions while the deleted sheet is re-read', async () => {
+    let deleted = false
+    let resolveReconcile
+    handler = (body) => {
+      if (body.action === 'delete_item') {
+        deleted = true
+        return { ok: true, row: body.row }
+      }
+      if (body.action === 'list_items' && body.sheet === 'subscriptions' && deleted) {
+        return new Promise((resolve) => {
+          resolveReconcile = () =>
+            resolve({
+              ok: true,
+              sheet: 'subscriptions',
+              items: [
+                { row: 2, title: 'DAZN', image: '', url: '', price: 27600, unit: 1, genre: 'サブスクリプション', comment: '野球' },
+                { row: 3, title: 'PurposeLess', image: '', url: '', price: 3000, unit: 1, genre: 'サブスクリプション', comment: '' },
+              ],
+            })
+        })
+      }
+      return defaultHandler(body)
+    }
+    const w = await mountApp()
+    await signIn()
+    await w
+      .findAll('.sheet-tabs .builder-tab')
+      .find((t) => t.text() === 'サブスク')
+      .trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('NHK')
+    vi.stubGlobal('confirm', vi.fn(() => true))
+    const deleteNHK = w
+      .findAll('.alarm-row')
+      .find((r) => r.text().includes('NHK'))
+      .findAll('button')
+      .find((b) => b.attributes('aria-label') === '削除')
+    await deleteNHK.trigger('click')
+    await flushPromises()
+
+    // The deleted row leaves at once; the rest of the list stays on
+    // screen instead of being replaced by the loading row.
+    expect(w.text()).toContain('削除しました')
+    expect(w.text()).not.toContain('NHK')
+    expect(w.text()).toContain('DAZN')
+    expect(w.text()).toContain('PurposeLess')
+    expect(w.text()).not.toContain('読み込み中…')
+    expect(w.text()).toContain('最新の状態を確認しています…')
+    const daznButtons = w
+      .findAll('.alarm-row')
+      .find((r) => r.text().includes('DAZN'))
+      .findAll('button')
+    expect(daznButtons.length).toBeGreaterThan(0)
+    for (const button of daznButtons) {
+      expect(button.attributes('disabled')).toBeDefined()
+    }
+
+    // Once the re-read returns, the fresh rows are on screen and the
+    // row actions work again.
+    await vi.waitFor(() => expect(resolveReconcile).toBeDefined())
+    resolveReconcile()
+    await flushPromises()
+    expect(w.text()).not.toContain('最新の状態を確認しています…')
+    const daznButtonsAfter = w
+      .findAll('.alarm-row')
+      .find((r) => r.text().includes('DAZN'))
+      .findAll('button')
+    for (const button of daznButtonsAfter) {
+      expect(button.attributes('disabled')).toBeUndefined()
+    }
+  })
 })
 
 describe('App form', () => {

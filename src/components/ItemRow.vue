@@ -23,6 +23,7 @@
         title="整理対象"
         aria-label="整理対象フラグ"
         :aria-pressed="Boolean(entry.flag)"
+        :disabled="busy"
         @click="$emit('toggle-flag', entry)"
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" /><line x1="4" y1="22" x2="4" y2="15" /></svg>
@@ -33,6 +34,7 @@
         class="icon-btn"
         title="編集"
         aria-label="編集"
+        :disabled="busy"
         @click="$emit('edit', entry)"
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /></svg>
@@ -44,6 +46,7 @@
         class="icon-btn"
         title="削除"
         aria-label="削除"
+        :disabled="busy"
         @click="$emit('remove', entry)"
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
@@ -62,6 +65,10 @@ const props = defineProps({
   entry: { type: Object, required: true },
   sheetBadge: { type: Boolean, default: false },
   editable: { type: Boolean, default: true },
+  // True while the entry's sheet is being silently re-read after a
+  // delete: row-keyed actions are paused because the row numbers on
+  // screen are stale until the re-read returns.
+  busy: { type: Boolean, default: false },
 })
 defineEmits(['toggle-flag', 'edit', 'remove'])
 

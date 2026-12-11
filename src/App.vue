@@ -205,6 +205,14 @@ const removeFromForm = async () => {
 const visibleItems = computed(() => filterFlagged(items.value, flagOnly.value))
 const visibleCombined = computed(() => filterFlagged(combined.value, flagOnly.value))
 
+// Row actions (flag, edit, delete) are paused for a sheet whose
+// rows are being silently re-read after a delete: until the fresh
+// row numbers arrive, a row-keyed write could hit the wrong item.
+const isRowBusy = (entry) => admin.isReconciling(entry.sheet || currentSheet.value)
+const reconcilingHint = computed(() =>
+  admin.reconcilingSheets.value.size > 0 ? '最新の状態を確認しています…' : '',
+)
+
 const toggleFlag = async (entry) => {
   const res = await admin.setFlag(entry, !entry.flag)
   if (!res.ok) {
@@ -440,6 +448,8 @@ const onLogout = () => {
         </div>
         <p v-if="notice" class="meta">{{ notice }}</p>
         <template v-else></template>
+        <p v-if="reconcilingHint" class="meta">{{ reconcilingHint }}</p>
+        <template v-else></template>
         <p v-if="shareBanner" class="meta">{{ shareBanner }}</p>
         <template v-else></template>
         <p v-if="email" class="meta">{{ email }} でログイン中</p>
@@ -478,6 +488,7 @@ const onLogout = () => {
             :entry="entry"
             sheet-badge
             :editable="entry.sheet !== 'room'"
+            :busy="isRowBusy(entry)"
             @toggle-flag="toggleFlag"
             @edit="openEdit"
             @remove="remove"
@@ -489,6 +500,7 @@ const onLogout = () => {
             :key="item.row"
             :entry="item"
             :editable="sheetKind(currentSheet) !== 'room'"
+            :busy="isRowBusy(item)"
             @toggle-flag="toggleFlag"
             @edit="openEdit"
             @remove="remove"

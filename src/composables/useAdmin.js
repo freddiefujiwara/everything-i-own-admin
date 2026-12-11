@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { API_URL, SHEETS } from '../constants/app.js'
+import { API_URL, SHEETS, sheetKind } from '../constants/app.js'
 import { callApi } from '../api.js'
 import { decodeJwtPayload } from '../auth.js'
 import { parseShareToken } from '../share.js'
@@ -286,6 +286,64 @@ export function useAdmin() {
     phase.value = 'gate'
   }
 
+  // Sheets whose rows are being re-read after a delete. A delete
+  // shifts the spreadsheet rows below it up by one, so until the
+  // silent re-read returns, the row numbers on screen are stale and
+  // row-keyed mutations (update, delete, flag) against that sheet
+  // are refused instead of risking a write to the wrong item.
+  const reconcilingSheets = ref(new Set())
+  const isReconciling = (sheet) => reconcilingSheets.value.has(sheet)
+  const RECONCILING_ERROR =
+    '最新の状態を確認しています。少し待ってからもう一度お試しください。'
+
+  // Refresh the "N件" line from the list currently on screen.
+  const syncListStatus = () => {
+    const count =
+      currentSheet.value === 'all' ? combined.value.length : items.value.length
+    listStatus.value = `${count}件`
+  }
+
+  // Swap freshly read rows for one sheet into the lists on screen,
+  // without the loading state that hides the list: the per-sheet
+  // list only when that sheet is on screen, and the cross-sheet
+  // list (keeping its SHEETS ordering) when it has been loaded.
+  const applySheetEntries = (sheet, entries) => {
+    if (currentSheet.value === sheet) {
+      items.value = entries
+    }
+    if (combined.value.length > 0) {
+      const kind = sheetKind(sheet)
+      const tagged = entries.map((item) => ({ ...item, sheet, kind }))
+      const rest = combined.value.filter((entry) => entry.sheet !== sheet)
+      combined.value = SHEETS.flatMap((s) =>
+        s.key === sheet ? tagged : rest.filter((entry) => entry.sheet === s.key),
+      )
+    }
+    syncListStatus()
+  }
+
+  // Silently re-read a sheet after a delete: drop the cached rows
+  // and fetch fresh ones (with the read retries) while the list
+  // stays on screen. Runs whether the delete succeeded or failed,
+  // so the screen ends up matching the sheet either way.
+  const reconcileSheet = async (sheet) => {
+    reconcilingSheets.value = new Set([...reconcilingSheets.value, sheet])
+    sheetCache.delete(sheet)
+    try {
+      const res = await apiRead({ action: 'list_items', sheet }).catch(() => null)
+      if (res && res.ok) {
+        sheetCache.set(sheet, res)
+        applySheetEntries(sheet, asEntries(res.items))
+      } else {
+        listStatus.value = (res && res.error) || '読み込みに失敗しました'
+      }
+    } finally {
+      const remaining = new Set(reconcilingSheets.value)
+      remaining.delete(sheet)
+      reconcilingSheets.value = remaining
+    }
+  }
+
   const createItem = async (form) => {
     const res = await api({
       action: 'create_item',
@@ -300,6 +358,9 @@ export function useAdmin() {
   }
 
   const updateItem = async (row, form) => {
+    if (isReconciling(currentSheet.value)) {
+      return { ok: false, error: RECONCILING_ERROR }
+    }
     const res = await api({
       action: 'update_item',
       sheet: currentSheet.value,
@@ -320,6 +381,9 @@ export function useAdmin() {
   // matches the stored flag even when the call failed partway.
   const setFlag = async (entry, flagged) => {
     const sheet = entry.sheet || currentSheet.value
+    if (isReconciling(sheet)) {
+      return { ok: false, error: RECONCILING_ERROR }
+    }
     const body = { action: 'set_flag', sheet, flagged }
     if (sheet === 'room') {
       body.url = entry.url
@@ -332,19 +396,36 @@ export function useAdmin() {
     return res
   }
 
-  // After a delete the list is always re-read, whatever the outcome,
-  // so the screen matches the sheet even when the delete itself
-  // failed partway. The sheet can be named explicitly so a row can
-  // be deleted from the cross-sheet view, where the current sheet
-  // is 'all' rather than the entry's own sheet.
+  // A successful delete removes just that row from the screen at
+  // once; the full reload the list used to do is replaced by a
+  // silent re-read (reconcileSheet) that picks up the shifted row
+  // numbers. Until that re-read returns, row-keyed mutations
+  // against the sheet are refused (RECONCILING_ERROR) because the
+  // numbers on screen are stale. The sheet can be named explicitly
+  // so a row can be deleted from the cross-sheet view, where the
+  // current sheet is 'all' rather than the entry's own sheet.
   const deleteItem = async (row, sheet = currentSheet.value) => {
+    if (isReconciling(sheet)) {
+      return { ok: false, error: RECONCILING_ERROR }
+    }
     const res = await api({
       action: 'delete_item',
       sheet,
       row,
     })
-    sheetCache.delete(sheet)
-    await loadItems()
+    if (res.ok) {
+      if (currentSheet.value === sheet) {
+        items.value = items.value.filter((item) => item.row !== row)
+      }
+      combined.value = combined.value.filter(
+        (entry) => !(entry.sheet === sheet && entry.row === row),
+      )
+      syncListStatus()
+    }
+    // Not awaited: the caller can report the outcome right away
+    // while the re-read finishes in the background. reconcileSheet
+    // never throws.
+    reconcileSheet(sheet)
     return res
   }
 
@@ -374,6 +455,8 @@ export function useAdmin() {
     loadGenres,
     selectSheet,
     reload,
+    reconcilingSheets,
+    isReconciling,
     createItem,
     updateItem,
     deleteItem,
