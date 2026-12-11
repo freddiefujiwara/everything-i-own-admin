@@ -1238,18 +1238,55 @@ describe('App URL routes', () => {
 
   it('opens the edit form from a deep link', async () => {
     savedSession()
-    const w = await mountAt('/edit/others/2')
+    const w = await mountAt('/edit/others/2/Other%20C')
     expect(w.text()).toContain('アイテムを編集')
     expect(w.find('#f-title').element.value).toBe('Other C')
-    expect(window.location.pathname).toBe('/edit/others/2')
+    expect(window.location.pathname).toBe('/edit/others/2/Other%20C')
   })
 
   it('falls back to the sheet list when the edited row is gone', async () => {
     savedSession()
-    const w = await mountAt('/edit/others/99')
+    const w = await mountAt('/edit/others/99/Other%20C')
     expect(w.text()).toContain('Other C')
     expect(w.text()).not.toContain('アイテムを編集')
     expect(window.location.pathname).toBe('/others')
+  })
+
+  it('refuses to open the edit form when the row now holds another item', async () => {
+    savedSession()
+    const w = await mountAt('/edit/others/2/Wrong%20Item')
+    expect(w.text()).not.toContain('アイテムを編集')
+    expect(w.text()).toContain('編集したいアイテムが見つかりませんでした')
+    expect(w.find('#f-title').exists()).toBe(false)
+    expect(window.location.pathname).toBe('/others')
+  })
+
+  it('opens an edit for an item without a title via the - marker', async () => {
+    savedSession()
+    handler = (body) =>
+      body.action === 'list_items' && body.sheet === 'workman'
+        ? { ok: true, sheet: 'workman', items: [{ row: 2, image: '', url: '', price: '', unit: 1, genre: '', comment: '' }] }
+        : defaultHandler(body)
+    const w = await mountAt('/edit/workman/2/-')
+    expect(w.text()).toContain('アイテムを編集')
+    expect(w.find('#f-title').element.value).toBe('')
+    expect(window.location.pathname).toBe('/edit/workman/2/-')
+  })
+
+  it('writes the - marker URL when opening an item without a title', async () => {
+    handler = (body) =>
+      body.action === 'list_items' && body.sheet === 'workman'
+        ? { ok: true, sheet: 'workman', items: [{ row: 2, image: '', url: '', price: '', unit: 1, genre: '', comment: '' }] }
+        : defaultHandler(body)
+    const w = await mountApp()
+    await signIn()
+    await w
+      .findAll('button')
+      .find((b) => b.attributes('aria-label') === '編集')
+      .trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('アイテムを編集')
+    expect(window.location.pathname).toBe('/edit/workman/2/-')
   })
 
   it('opens the share tab from a deep link for the owner', async () => {
@@ -1325,7 +1362,7 @@ describe('App URL routes', () => {
       .find((b) => b.attributes('aria-label') === '編集')
       .trigger('click')
     await flushPromises()
-    expect(window.location.pathname).toBe('/edit/workman/2')
+    expect(window.location.pathname).toBe('/edit/workman/2/Workman%20A')
     await w.find('#f-title').setValue('Workman A2')
     await w
       .findAll('button')
@@ -1361,7 +1398,7 @@ describe('App URL routes', () => {
   it('opens an edit from a popstate deep link', async () => {
     const w = await mountApp()
     await signIn()
-    window.history.pushState(null, '', '/edit/others/2')
+    window.history.pushState(null, '', '/edit/others/2/Other%20C')
     window.dispatchEvent(new Event('popstate'))
     await flushPromises()
     expect(w.text()).toContain('アイテムを編集')

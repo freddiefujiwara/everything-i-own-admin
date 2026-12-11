@@ -81,22 +81,36 @@ describe('pathFromState', () => {
   })
 
   it('maps the edit form', () => {
-    expect(pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: 5 }, BASE)).toBe(
-      `${BASE}edit/others/5`,
-    )
+    expect(
+      pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: 5, title: 'Other C' }, BASE),
+    ).toBe(`${BASE}edit/others/5/Other%20C`)
+    // 日本語やスラッシュを含む名も1セグメントにエンコードする。
+    expect(
+      pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: 5, title: 'ノート/大' }, BASE),
+    ).toBe(`${BASE}edit/others/5/${encodeURIComponent('ノート/大')}`)
+    // 空の名は `-` で表す。
+    expect(
+      pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: 5, title: '' }, BASE),
+    ).toBe(`${BASE}edit/others/5/-`)
+    expect(
+      pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: 5, title: null }, BASE),
+    ).toBe(`${BASE}edit/others/5/-`)
+    expect(
+      pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: 5 }, BASE),
+    ).toBe(`${BASE}edit/others/5/-`)
     // 書き込めないシートは既定シートの編集へ、不正な行は一覧へ倒す。
-    expect(pathFromState({ view: 'edit', sheet: 'room', flagged: false, row: 5 }, BASE)).toBe(
-      `${BASE}edit/${DEFAULT_SHEET}/5`,
-    )
-    expect(pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: 1 }, BASE)).toBe(
-      `${BASE}others`,
-    )
-    expect(pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: null }, BASE)).toBe(
-      `${BASE}others`,
-    )
-    expect(pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: 2.5 }, BASE)).toBe(
-      `${BASE}others`,
-    )
+    expect(
+      pathFromState({ view: 'edit', sheet: 'room', flagged: false, row: 5, title: 'x' }, BASE),
+    ).toBe(`${BASE}edit/${DEFAULT_SHEET}/5/x`)
+    expect(
+      pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: 1, title: 'x' }, BASE),
+    ).toBe(`${BASE}others`)
+    expect(
+      pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: null, title: 'x' }, BASE),
+    ).toBe(`${BASE}others`)
+    expect(
+      pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: 2.5, title: 'x' }, BASE),
+    ).toBe(`${BASE}others`)
   })
 
   it('maps the share tab', () => {
@@ -149,11 +163,19 @@ describe('stateFromPath', () => {
       flagged: false,
       row: null,
     })
-    expect(stateFromPath(`${BASE}edit/others/5`, BASE)).toEqual({
+    expect(stateFromPath(`${BASE}edit/others/5/Other%20C`, BASE)).toEqual({
       view: 'edit',
       sheet: 'others',
       flagged: false,
       row: 5,
+      title: 'Other C',
+    })
+    expect(stateFromPath(`${BASE}edit/others/5/-`, BASE)).toEqual({
+      view: 'edit',
+      sheet: 'others',
+      flagged: false,
+      row: 5,
+      title: '',
     })
     expect(stateFromPath(`${BASE}share`, BASE)).toEqual({
       view: 'share',
@@ -175,11 +197,13 @@ describe('stateFromPath', () => {
       `${BASE}new/variety/extra`,
       `${BASE}edit`,
       `${BASE}edit/others`,
-      `${BASE}edit/room/2`,
-      `${BASE}edit/all/2`,
-      `${BASE}edit/others/1`,
-      `${BASE}edit/others/abc`,
-      `${BASE}edit/others/2/extra`,
+      `${BASE}edit/others/2`,
+      `${BASE}edit/room/2/x`,
+      `${BASE}edit/all/2/x`,
+      `${BASE}edit/others/1/x`,
+      `${BASE}edit/others/abc/x`,
+      `${BASE}edit/others/2/x/extra`,
+      `${BASE}edit/others/2/%E0%A4%A`,
     ]) {
       expect(stateFromPath(path, BASE)).toEqual(defaultRouteState())
     }
@@ -202,7 +226,8 @@ describe('route round trip', () => {
       `${BASE}subscriptions/flagged`,
       `${BASE}new`,
       `${BASE}new/apps`,
-      `${BASE}edit/workman/2`,
+      `${BASE}edit/workman/2/Workman%20A`,
+      `${BASE}edit/workman/2/${encodeURIComponent('ノート/大')}`,
       `${BASE}share`,
     ]
     for (const path of paths) {
@@ -214,8 +239,8 @@ describe('route round trip', () => {
     // 既定シートの素の一覧は base へそろう。
     expect(pathFromState(stateFromPath(`${BASE}workman`, BASE), BASE)).toBe(BASE)
     // ゼロ詰めの行番号は数字へそろう。
-    expect(pathFromState(stateFromPath(`${BASE}edit/others/05`, BASE), BASE)).toBe(
-      `${BASE}edit/others/5`,
+    expect(pathFromState(stateFromPath(`${BASE}edit/others/05/x`, BASE), BASE)).toBe(
+      `${BASE}edit/others/5/x`,
     )
   })
 })

@@ -53,6 +53,7 @@ const routeState = () => ({
   sheet: currentSheet.value,
   flagged: flagOnly.value,
   row: editingRow.value,
+  title: editingRow.value === null ? null : editingTitle.value,
 })
 
 // 画面状態を URL へ写す。タブ切り替えなどユーザーによる遷移では
@@ -120,15 +121,20 @@ const applyRoute = async (pathname) => {
     return
   }
   const entry = items.value.find((item) => item.row === state.row)
-  if (!entry) {
+  if (!entry || String(entry.title ?? '') !== state.title) {
+    // 行がずれて別のアイテムがいる (または行自体が無い) ときは
+    // 編集フォームを開かず、そのシートの一覧へ倒す。
     editingRow.value = null
     form.value = blankForm()
     formStatus.value = ''
+    notice.value =
+      '編集したいアイテムが見つかりませんでした。行がずれた可能性があります。'
     tab.value = 'list'
     return
   }
   editFromAll.value = false
   editingRow.value = entry.row
+  editingTitle.value = String(entry.title ?? '')
   form.value = formFromItem(entry)
   formStatus.value = ''
   tab.value = 'form'
@@ -174,6 +180,9 @@ const shareBanner = computed(() => {
 const blankForm = () => emptyItem()
 const form = ref(emptyItem())
 const editingRow = ref(null)
+// 開いた時点のアイテム名。編集 URL (edit/<sheet>/<row>/<title>) の
+// 名札で、復元時にその行がまだ同じアイテムか確かめる。
+const editingTitle = ref(null)
 // True while an edit opened from the cross-sheet (すべて) view is
 // in flight: the form works on the entry's own sheet and returns
 // to the cross-sheet view when it closes.
@@ -225,6 +234,7 @@ const openEdit = async (entry) => {
     await admin.selectSheet(entry.sheet)
   }
   editingRow.value = entry.row
+  editingTitle.value = String(entry.title ?? '')
   form.value = formFromItem(entry)
   formStatus.value = ''
   tab.value = 'form'

@@ -19,7 +19,10 @@ by the Rakuten ROOM sync and is not editable here.
 -   Every view is a URL: the selected sheet, the tidy-up filter, the
     create form, the item being edited and the share tab all live in
     the path, so views can be bookmarked, shared, reloaded and
-    reached with the browser's back/forward buttons.
+    reached with the browser's back/forward buttons. Edit URLs carry
+    the item's name next to its row number; when the rows have
+    shifted and the name no longer matches, the link falls back to
+    the sheet's list instead of opening a different item.
 -   Google sign-in restricted to the owner's account, plus temporary
     access links (one month) issued by the owner, the same scheme as
     the alarm, health and tweet admin sites.

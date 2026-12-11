@@ -14,8 +14,15 @@
 //                           flagged は「整理対象のみ」フィルター。
 //   new[/<sheet>]           登録フォーム。<sheet> は書き込み可能な
 //                           シート (room と all は不可)。省略時は既定。
-//   edit/<sheet>/<row>      編集フォーム。<row> はシートの行番号
-//                           (2 以上。1 は見出し行)。
+//   edit/<sheet>/<row>/<title>
+//                           編集フォーム。<row> はシートの行番号
+//                           (2 以上。1 は見出し行)。<title> は
+//                           開いた時点のアイテム名 (encodeURIComponent
+//                           済み、空なら `-`)。行番号は削除・挿入・
+//                           並べ替えでずれるため、復元時にその行の
+//                           アイテム名と一致するときだけフォームを
+//                           開き、ずれていた (別のアイテムがいる)
+//                           ときは一覧へ倒す。
 //   share                   一時アクセスリンクの管理 (本人のみ)。
 //
 // 一時アクセスリンクのトークンはパスではなくハッシュ断片
@@ -82,7 +89,11 @@ export function pathFromState(state, base) {
     const sheet = isFormSheet(state.sheet) ? state.sheet : DEFAULT_SHEET
     const row =
       Number.isInteger(state.row) && state.row >= 2 ? state.row : null
-    return row === null ? `${b}${sheet}` : `${b}edit/${sheet}/${row}`
+    if (row === null) {
+      return `${b}${sheet}`
+    }
+    const title = typeof state.title === 'string' ? state.title : ''
+    return `${b}edit/${sheet}/${row}/${encodeURIComponent(title || '-')}`
   }
   const sheet = isListSheet(state.sheet) ? state.sheet : DEFAULT_SHEET
   const flagged = state.flagged === true
@@ -115,10 +126,22 @@ export function stateFromPath(pathname, base) {
     }
     return defaultRouteState()
   }
-  if (head === 'edit' && segments.length === 3 && isFormSheet(segments[1])) {
+  if (head === 'edit' && segments.length === 4 && isFormSheet(segments[1])) {
     const row = /^\d+$/.test(segments[2]) ? Number(segments[2]) : null
-    if (row !== null && row >= 2) {
-      return { view: 'edit', sheet: segments[1], flagged: false, row }
+    let title = null
+    try {
+      title = decodeURIComponent(segments[3])
+    } catch {
+      title = null
+    }
+    if (row !== null && row >= 2 && title !== null) {
+      return {
+        view: 'edit',
+        sheet: segments[1],
+        flagged: false,
+        row,
+        title: title === '-' ? '' : title,
+      }
     }
     return defaultRouteState()
   }
