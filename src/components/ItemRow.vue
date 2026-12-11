@@ -16,6 +16,18 @@
       </div>
     </div>
     <div class="row-actions">
+      <a
+        v-if="entry.room_url"
+        class="icon-btn room-btn"
+        :href="entry.room_url"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="ROOM投稿を開く"
+        aria-label="ROOM投稿を開く"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><polyline points="9 22 9 12 15 12 15 22" /></svg>
+      </a>
+      <template v-else></template>
       <button
         type="button"
         class="icon-btn flag-btn"
