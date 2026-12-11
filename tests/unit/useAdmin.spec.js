@@ -813,8 +813,9 @@ describe('useAdmin delete without full reload', () => {
     expect(workman).toMatchObject({ row: 2, title: 'B', kind: 'items' })
   })
 
-  it('reports the server reason when the post-delete re-read fails', async () => {
+  it('reports the server reason when the post-delete re-read fails, and stays blocked', async () => {
     let deleted = false
+    let failedOnce = false
     routeFetch((body) => {
       if (body.action === 'exchange_session') return { ok: true, session_token: 'sess-token' }
       if (body.action === 'delete_item') {
@@ -822,8 +823,12 @@ describe('useAdmin delete without full reload', () => {
         return { ok: true, row: body.row }
       }
       if (body.action === 'list_items') {
+        if (deleted && !failedOnce) {
+          failedOnce = true
+          return { ok: false, error: 'read failed' }
+        }
         return deleted
-          ? { ok: false, error: 'read failed' }
+          ? { ok: true, sheet: body.sheet, items: [{ ...ROW_B, row: 2 }] }
           : { ok: true, sheet: body.sheet, items: [ROW_A, ROW_B] }
       }
       return { ok: true }
@@ -833,7 +838,17 @@ describe('useAdmin delete without full reload', () => {
     const res = await admin.deleteItem(2)
     expect(res.ok).toBe(true)
     await vi.waitFor(() => expect(admin.listStatus.value).toBe('read failed'))
+    // The re-read failed, so the rows on screen may carry stale row
+    // numbers: mutations against the sheet stay refused.
+    expect(admin.isReconciling('workman')).toBe(true)
+    const blocked = await admin.deleteItem(3)
+    expect(blocked.ok).toBe(false)
+    expect(blocked.error).toBe('最新の状態を確認しています。少し待ってからもう一度お試しください。')
+    // A successful fresh read (here, the 再読み込み button's path)
+    // reconciles the rows and lifts the block.
+    await admin.reload()
     expect(admin.isReconciling('workman')).toBe(false)
+    expect(admin.items.value).toEqual([{ ...ROW_B, row: 2 }])
   })
 
   it('uses the generic message when the post-delete re-read fails without a reason', async () => {
@@ -853,7 +868,7 @@ describe('useAdmin delete without full reload', () => {
     await signInOwner(admin)
     await admin.deleteItem(2)
     await vi.waitFor(() => expect(admin.listStatus.value).toBe('読み込みに失敗しました'))
-    expect(admin.isReconciling('workman')).toBe(false)
+    expect(admin.isReconciling('workman')).toBe(true)
   })
 
   it('uses the generic message when the post-delete re-read cannot complete', async () => {
@@ -877,6 +892,6 @@ describe('useAdmin delete without full reload', () => {
     await vi.waitFor(() => expect(admin.listStatus.value).toBe('読み込みに失敗しました'), {
       timeout: 10000,
     })
-    expect(admin.isReconciling('workman')).toBe(false)
+    expect(admin.isReconciling('workman')).toBe(true)
   }, 15000)
 })

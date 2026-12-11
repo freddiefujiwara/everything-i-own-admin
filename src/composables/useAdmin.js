@@ -126,6 +126,9 @@ export function useAdmin() {
         return res
       }
     }
+    // Every sheet was just read fresh, so no sheet can be awaiting
+    // row-number reconciliation.
+    reconcilingSheets.value = new Set()
     const entries = []
     for (const { sheet, res } of results) {
       entries.push(
@@ -156,6 +159,10 @@ export function useAdmin() {
       }
       items.value = asEntries(res.items)
       listStatus.value = `${items.value.length}件`
+      // A successful fresh read reconciles the row numbers, so a
+      // post-delete block on this sheet lifts here (and via the
+      // 再読み込み button, which comes through the same path).
+      clearReconciling(currentSheet.value)
       return res
     } catch (err) {
       listStatus.value = '読み込みに失敗しました'
@@ -295,6 +302,11 @@ export function useAdmin() {
   const isReconciling = (sheet) => reconcilingSheets.value.has(sheet)
   const RECONCILING_ERROR =
     '最新の状態を確認しています。少し待ってからもう一度お試しください。'
+  const clearReconciling = (sheet) => {
+    const next = new Set(reconcilingSheets.value)
+    next.delete(sheet)
+    reconcilingSheets.value = next
+  }
 
   // Refresh the "N件" line from the list currently on screen.
   const syncListStatus = () => {
@@ -329,18 +341,17 @@ export function useAdmin() {
   const reconcileSheet = async (sheet) => {
     reconcilingSheets.value = new Set([...reconcilingSheets.value, sheet])
     sheetCache.delete(sheet)
-    try {
-      const res = await apiRead({ action: 'list_items', sheet }).catch(() => null)
-      if (res && res.ok) {
-        sheetCache.set(sheet, res)
-        applySheetEntries(sheet, asEntries(res.items))
-      } else {
-        listStatus.value = (res && res.error) || '読み込みに失敗しました'
-      }
-    } finally {
-      const remaining = new Set(reconcilingSheets.value)
-      remaining.delete(sheet)
-      reconcilingSheets.value = remaining
+    const res = await apiRead({ action: 'list_items', sheet }).catch(() => null)
+    if (res && res.ok) {
+      sheetCache.set(sheet, res)
+      applySheetEntries(sheet, asEntries(res.items))
+      clearReconciling(sheet)
+    } else {
+      // The re-read failed, so the rows on screen may still carry
+      // stale row numbers: keep the sheet blocked rather than let a
+      // row-keyed mutation hit the wrong item. The block lifts on
+      // the next successful fresh read (再読み込み or a tab switch).
+      listStatus.value = (res && res.error) || '読み込みに失敗しました'
     }
   }
 
