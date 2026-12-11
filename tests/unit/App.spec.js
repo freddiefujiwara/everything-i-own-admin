@@ -1236,48 +1236,36 @@ describe('App URL routes', () => {
     expect(window.location.pathname).toBe('/new')
   })
 
-  it('opens the edit form from a deep link', async () => {
+  it('does not open the edit form from a saved edit link', async () => {
+    // 旧形式の編集リンク (/edit/<sheet>/<row>/<title>) は復元しない:
+    // 行番号はずれうるため、別のアイテムを誤って開くのを防ぐ。
     savedSession()
     const w = await mountAt('/edit/others/2/Other%20C')
-    expect(w.text()).toContain('アイテムを編集')
-    expect(w.find('#f-title').element.value).toBe('Other C')
-    expect(window.location.pathname).toBe('/edit/others/2/Other%20C')
+    expect(w.text()).not.toContain('アイテムを編集')
+    expect(w.text()).toContain('編集画面はリンクからは開けません')
+    expect(w.find('#f-title').exists()).toBe(false)
+    expect(w.text()).toContain('Other C')
+    expect(window.location.pathname).toBe('/others')
   })
 
-  it('falls back to the sheet list when the edited row is gone', async () => {
+  it('folds every old edit link shape into the sheet list', async () => {
     savedSession()
     const w = await mountAt('/edit/others/99/Other%20C')
+    expect(w.text()).not.toContain('アイテムを編集')
     expect(w.text()).toContain('Other C')
-    expect(w.text()).not.toContain('アイテムを編集')
     expect(window.location.pathname).toBe('/others')
   })
 
-  it('refuses to open the edit form when the row now holds another item', async () => {
+  it('folds an edit link for the default sheet into the bare list', async () => {
     savedSession()
-    const w = await mountAt('/edit/others/2/Wrong%20Item')
-    expect(w.text()).not.toContain('アイテムを編集')
-    expect(w.text()).toContain('編集したいアイテムが見つかりませんでした')
-    expect(w.find('#f-title').exists()).toBe(false)
-    expect(window.location.pathname).toBe('/others')
-  })
-
-  it('opens an edit for an item without a title via the - marker', async () => {
-    savedSession()
-    handler = (body) =>
-      body.action === 'list_items' && body.sheet === 'workman'
-        ? { ok: true, sheet: 'workman', items: [{ row: 2, image: '', url: '', price: '', unit: 1, genre: '', comment: '' }] }
-        : defaultHandler(body)
     const w = await mountAt('/edit/workman/2/-')
-    expect(w.text()).toContain('アイテムを編集')
-    expect(w.find('#f-title').element.value).toBe('')
-    expect(window.location.pathname).toBe('/edit/workman/2/-')
+    expect(w.text()).not.toContain('アイテムを編集')
+    expect(w.text()).toContain('編集画面はリンクからは開けません')
+    expect(w.text()).toContain('Workman A')
+    expect(window.location.pathname).toBe('/')
   })
 
-  it('writes the - marker URL when opening an item without a title', async () => {
-    handler = (body) =>
-      body.action === 'list_items' && body.sheet === 'workman'
-        ? { ok: true, sheet: 'workman', items: [{ row: 2, image: '', url: '', price: '', unit: 1, genre: '', comment: '' }] }
-        : defaultHandler(body)
+  it('keeps the list path while editing an item', async () => {
     const w = await mountApp()
     await signIn()
     await w
@@ -1286,7 +1274,9 @@ describe('App URL routes', () => {
       .trigger('click')
     await flushPromises()
     expect(w.text()).toContain('アイテムを編集')
-    expect(window.location.pathname).toBe('/edit/workman/2/-')
+    expect(w.find('#f-title').element.value).toBe('Workman A')
+    // 個別アイテムを指す永続リンクは作らない。
+    expect(window.location.pathname).toBe('/')
   })
 
   it('opens the share tab from a deep link for the owner', async () => {
@@ -1354,7 +1344,7 @@ describe('App URL routes', () => {
     expect(window.location.pathname).toBe('/variety')
   })
 
-  it('writes the edit URL when opening an item and the list URL when saving', async () => {
+  it('keeps the list URL while editing and after saving', async () => {
     const w = await mountApp()
     await signIn()
     await w
@@ -1362,7 +1352,7 @@ describe('App URL routes', () => {
       .find((b) => b.attributes('aria-label') === '編集')
       .trigger('click')
     await flushPromises()
-    expect(window.location.pathname).toBe('/edit/workman/2/Workman%20A')
+    expect(window.location.pathname).toBe('/')
     await w.find('#f-title').setValue('Workman A2')
     await w
       .findAll('button')
@@ -1370,6 +1360,116 @@ describe('App URL routes', () => {
       .trigger('click')
     await flushPromises()
     expect(window.location.pathname).toBe('/')
+  })
+
+  it('closes the edit form on back and clears the history state', async () => {
+    const w = await mountApp()
+    await signIn()
+    await w
+      .findAll('button')
+      .find((b) => b.attributes('aria-label') === '編集')
+      .trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('アイテムを編集')
+    window.history.pushState(null, '', '/')
+    window.dispatchEvent(new PopStateEvent('popstate', { state: null }))
+    await flushPromises()
+    expect(w.text()).not.toContain('アイテムを編集')
+    expect(w.text()).toContain('Workman A')
+  })
+
+  it('reopens the edit form on popstate when the history state matches', async () => {
+    const w = await mountApp()
+    await signIn()
+    window.history.pushState(
+      { edit: { sheet: 'workman', row: 2, title: 'Workman A' } },
+      '',
+      '/',
+    )
+    window.dispatchEvent(
+      new PopStateEvent('popstate', {
+        state: { edit: { sheet: 'workman', row: 2, title: 'Workman A' } },
+      }),
+    )
+    await flushPromises()
+    expect(w.text()).toContain('アイテムを編集')
+    expect(w.find('#f-title').element.value).toBe('Workman A')
+  })
+
+  it('does not reopen the form when the row now holds another item', async () => {
+    const w = await mountApp()
+    await signIn()
+    window.history.pushState(
+      { edit: { sheet: 'workman', row: 2, title: 'Renamed Item' } },
+      '',
+      '/',
+    )
+    window.dispatchEvent(
+      new PopStateEvent('popstate', {
+        state: { edit: { sheet: 'workman', row: 2, title: 'Renamed Item' } },
+      }),
+    )
+    await flushPromises()
+    expect(w.text()).not.toContain('アイテムを編集')
+    expect(w.find('#f-title').exists()).toBe(false)
+  })
+
+  it('reopens the form on popstate for an item without a title', async () => {
+    handler = (body) =>
+      body.action === 'list_items' && body.sheet === 'workman'
+        ? { ok: true, sheet: 'workman', items: [{ row: 2, image: '', url: '', price: '', unit: 1, genre: '', comment: '' }] }
+        : defaultHandler(body)
+    const w = await mountApp()
+    await signIn()
+    window.history.pushState(
+      { edit: { sheet: 'workman', row: 2, title: '' } },
+      '',
+      '/',
+    )
+    window.dispatchEvent(
+      new PopStateEvent('popstate', {
+        state: { edit: { sheet: 'workman', row: 2, title: '' } },
+      }),
+    )
+    await flushPromises()
+    expect(w.text()).toContain('アイテムを編集')
+    expect(w.find('#f-title').element.value).toBe('')
+  })
+
+  it('opens the edit form for an item without a title from the list', async () => {
+    handler = (body) =>
+      body.action === 'list_items' && body.sheet === 'workman'
+        ? { ok: true, sheet: 'workman', items: [{ row: 2, image: '', url: '', price: '', unit: 1, genre: '', comment: '' }] }
+        : defaultHandler(body)
+    const w = await mountApp()
+    await signIn()
+    await w
+      .findAll('button')
+      .find((b) => b.attributes('aria-label') === '編集')
+      .trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('アイテムを編集')
+    expect(w.find('#f-title').element.value).toBe('')
+    expect(window.location.pathname).toBe('/')
+  })
+
+  it('does not reopen the form for a history state from another sheet or a bad row', async () => {
+    const w = await mountApp()
+    await signIn()
+    window.dispatchEvent(
+      new PopStateEvent('popstate', {
+        state: { edit: { sheet: 'variety', row: 2, title: 'Workman A' } },
+      }),
+    )
+    await flushPromises()
+    expect(w.text()).not.toContain('アイテムを編集')
+    window.dispatchEvent(
+      new PopStateEvent('popstate', {
+        state: { edit: { sheet: 'workman', row: 'two', title: 'Workman A' } },
+      }),
+    )
+    await flushPromises()
+    expect(w.text()).not.toContain('アイテムを編集')
   })
 
   it('restores state on popstate', async () => {
@@ -1395,14 +1495,15 @@ describe('App URL routes', () => {
     expect(window.location.pathname).toBe('/')
   })
 
-  it('opens an edit from a popstate deep link', async () => {
+  it('ignores an edit deep link arriving through popstate', async () => {
     const w = await mountApp()
     await signIn()
     window.history.pushState(null, '', '/edit/others/2/Other%20C')
     window.dispatchEvent(new Event('popstate'))
     await flushPromises()
-    expect(w.text()).toContain('アイテムを編集')
-    expect(w.find('#f-title').element.value).toBe('Other C')
+    expect(w.text()).not.toContain('アイテムを編集')
+    expect(w.text()).toContain('Other C')
+    expect(window.location.pathname).toBe('/others')
   })
 
   it('ignores popstate at the gate', async () => {

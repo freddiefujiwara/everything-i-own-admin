@@ -14,15 +14,13 @@
 //                           flagged は「整理対象のみ」フィルター。
 //   new[/<sheet>]           登録フォーム。<sheet> は書き込み可能な
 //                           シート (room と all は不可)。省略時は既定。
-//   edit/<sheet>/<row>/<title>
-//                           編集フォーム。<row> はシートの行番号
-//                           (2 以上。1 は見出し行)。<title> は
-//                           開いた時点のアイテム名 (encodeURIComponent
-//                           済み、空なら `-`)。行番号は削除・挿入・
-//                           並べ替えでずれるため、復元時にその行の
-//                           アイテム名と一致するときだけフォームを
-//                           開き、ずれていた (別のアイテムがいる)
-//                           ときは一覧へ倒す。
+//   edit/...                編集フォーム用の旧パス。アイテムの行
+//                           番号は削除・挿入・並べ替えでずれ、安定した
+//                           ID はスプレッドシートに無いため、編集は
+//                           URL から復元しない (別のアイテムを誤って
+//                           開くのを防ぐ)。この形の URL は一覧へ倒し、
+//                           開き直すよう案内する。編集中のパスは
+//                           そのシートの一覧パスのまま変えない。
 //   share                   一時アクセスリンクの管理 (本人のみ)。
 //
 // 一時アクセスリンクのトークンはパスではなくハッシュ断片
@@ -67,7 +65,12 @@ export function isFormSheet(key) {
 
 // ルート状態の既定値 (一覧・既定シート・フィルターなし)。
 export function defaultRouteState() {
-  return { view: 'list', sheet: DEFAULT_SHEET, flagged: false, row: null }
+  return {
+    view: 'list',
+    sheet: DEFAULT_SHEET,
+    flagged: false,
+    staleEdit: false,
+  }
 }
 
 // ルート状態からパスを組み立てる。state が欠けている・不正な
@@ -85,15 +88,11 @@ export function pathFromState(state, base) {
     const sheet = isFormSheet(state.sheet) ? state.sheet : DEFAULT_SHEET
     return sheet === DEFAULT_SHEET ? `${b}new` : `${b}new/${sheet}`
   }
+  // 編集中はパスを変えない: 個別アイテムを指す永続リンクを
+  // 作らず、そのシートの一覧パスのままにする。
   if (state.view === 'edit') {
     const sheet = isFormSheet(state.sheet) ? state.sheet : DEFAULT_SHEET
-    const row =
-      Number.isInteger(state.row) && state.row >= 2 ? state.row : null
-    if (row === null) {
-      return `${b}${sheet}`
-    }
-    const title = typeof state.title === 'string' ? state.title : ''
-    return `${b}edit/${sheet}/${row}/${encodeURIComponent(title || '-')}`
+    return sheet === DEFAULT_SHEET ? b : `${b}${sheet}`
   }
   const sheet = isListSheet(state.sheet) ? state.sheet : DEFAULT_SHEET
   const flagged = state.flagged === true
@@ -126,24 +125,11 @@ export function stateFromPath(pathname, base) {
     }
     return defaultRouteState()
   }
-  if (head === 'edit' && segments.length === 4 && isFormSheet(segments[1])) {
-    const row = /^\d+$/.test(segments[2]) ? Number(segments[2]) : null
-    let title = null
-    try {
-      title = decodeURIComponent(segments[3])
-    } catch {
-      title = null
-    }
-    if (row !== null && row >= 2 && title !== null) {
-      return {
-        view: 'edit',
-        sheet: segments[1],
-        flagged: false,
-        row,
-        title: title === '-' ? '' : title,
-      }
-    }
-    return defaultRouteState()
+  // 旧形式の編集リンク (/edit/...) は一覧へ倒し、呼び出し側が
+  // 「アイテムを選び直す」案内を出せるよう staleEdit を立てる。
+  if (head === 'edit') {
+    const sheet = isListSheet(segments[1]) ? segments[1] : DEFAULT_SHEET
+    return { ...defaultRouteState(), sheet, staleEdit: true }
   }
   if (segments.length === 1 && isListSheet(head)) {
     return { ...defaultRouteState(), sheet: head }

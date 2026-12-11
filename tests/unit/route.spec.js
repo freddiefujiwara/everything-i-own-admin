@@ -52,69 +52,50 @@ describe('pathFromState', () => {
   })
 
   it('maps sheets and the flagged filter', () => {
-    expect(pathFromState({ view: 'list', sheet: 'workman', flagged: false, row: null }, BASE)).toBe(BASE)
-    expect(pathFromState({ view: 'list', sheet: 'variety', flagged: false, row: null }, BASE)).toBe(
+    expect(pathFromState({ view: 'list', sheet: 'workman', flagged: false }, BASE)).toBe(BASE)
+    expect(pathFromState({ view: 'list', sheet: 'variety', flagged: false }, BASE)).toBe(
       `${BASE}variety`,
     )
-    expect(pathFromState({ view: 'list', sheet: 'all', flagged: false, row: null }, BASE)).toBe(
+    expect(pathFromState({ view: 'list', sheet: 'all', flagged: false }, BASE)).toBe(
       `${BASE}all`,
     )
-    expect(pathFromState({ view: 'list', sheet: 'workman', flagged: true, row: null }, BASE)).toBe(
+    expect(pathFromState({ view: 'list', sheet: 'workman', flagged: true }, BASE)).toBe(
       `${BASE}workman/flagged`,
     )
-    expect(pathFromState({ view: 'list', sheet: 'room', flagged: true, row: null }, BASE)).toBe(
+    expect(pathFromState({ view: 'list', sheet: 'room', flagged: true }, BASE)).toBe(
       `${BASE}room/flagged`,
     )
-    expect(pathFromState({ view: 'list', sheet: 'nope', flagged: false, row: null }, BASE)).toBe(BASE)
+    expect(pathFromState({ view: 'list', sheet: 'nope', flagged: false }, BASE)).toBe(BASE)
   })
 
   it('maps the create form', () => {
-    expect(pathFromState({ view: 'new', sheet: 'workman', flagged: false, row: null }, BASE)).toBe(
+    expect(pathFromState({ view: 'new', sheet: 'workman', flagged: false }, BASE)).toBe(
       `${BASE}new`,
     )
-    expect(pathFromState({ view: 'new', sheet: 'variety', flagged: false, row: null }, BASE)).toBe(
+    expect(pathFromState({ view: 'new', sheet: 'variety', flagged: false }, BASE)).toBe(
       `${BASE}new/variety`,
     )
-    expect(pathFromState({ view: 'new', sheet: 'room', flagged: false, row: null }, BASE)).toBe(
+    expect(pathFromState({ view: 'new', sheet: 'room', flagged: false }, BASE)).toBe(
       `${BASE}new`,
     )
   })
 
-  it('maps the edit form', () => {
+  it('keeps the sheet list path while editing (no item URL)', () => {
+    // 編集中はパスを変えない: 個別アイテムを指す永続リンクは作らない。
     expect(
-      pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: 5, title: 'Other C' }, BASE),
-    ).toBe(`${BASE}edit/others/5/Other%20C`)
-    // 日本語やスラッシュを含む名も1セグメントにエンコードする。
-    expect(
-      pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: 5, title: 'ノート/大' }, BASE),
-    ).toBe(`${BASE}edit/others/5/${encodeURIComponent('ノート/大')}`)
-    // 空の名は `-` で表す。
-    expect(
-      pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: 5, title: '' }, BASE),
-    ).toBe(`${BASE}edit/others/5/-`)
-    expect(
-      pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: 5, title: null }, BASE),
-    ).toBe(`${BASE}edit/others/5/-`)
-    expect(
-      pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: 5 }, BASE),
-    ).toBe(`${BASE}edit/others/5/-`)
-    // 書き込めないシートは既定シートの編集へ、不正な行は一覧へ倒す。
-    expect(
-      pathFromState({ view: 'edit', sheet: 'room', flagged: false, row: 5, title: 'x' }, BASE),
-    ).toBe(`${BASE}edit/${DEFAULT_SHEET}/5/x`)
-    expect(
-      pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: 1, title: 'x' }, BASE),
+      pathFromState({ view: 'edit', sheet: 'others', flagged: false }, BASE),
     ).toBe(`${BASE}others`)
     expect(
-      pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: null, title: 'x' }, BASE),
-    ).toBe(`${BASE}others`)
+      pathFromState({ view: 'edit', sheet: 'workman', flagged: false }, BASE),
+    ).toBe(BASE)
+    // 書き込めないシートは既定シートの一覧へ倒す。
     expect(
-      pathFromState({ view: 'edit', sheet: 'others', flagged: false, row: 2.5, title: 'x' }, BASE),
-    ).toBe(`${BASE}others`)
+      pathFromState({ view: 'edit', sheet: 'room', flagged: false }, BASE),
+    ).toBe(BASE)
   })
 
   it('maps the share tab', () => {
-    expect(pathFromState({ view: 'share', sheet: 'variety', flagged: true, row: null }, BASE)).toBe(
+    expect(pathFromState({ view: 'share', sheet: 'variety', flagged: true }, BASE)).toBe(
       `${BASE}share`,
     )
   })
@@ -128,61 +109,72 @@ describe('stateFromPath', () => {
       view: 'list',
       sheet: 'variety',
       flagged: false,
-      row: null,
+      staleEdit: false,
     })
     expect(stateFromPath(`${BASE}all`, BASE)).toEqual({
       view: 'list',
       sheet: 'all',
       flagged: false,
-      row: null,
+      staleEdit: false,
     })
     expect(stateFromPath(`${BASE}workman/flagged`, BASE)).toEqual({
       view: 'list',
       sheet: 'workman',
       flagged: true,
-      row: null,
+      staleEdit: false,
     })
     expect(stateFromPath(`${BASE}room/flagged`, BASE)).toEqual({
       view: 'list',
       sheet: 'room',
       flagged: true,
-      row: null,
+      staleEdit: false,
     })
   })
 
-  it('reads the form views', () => {
+  it('reads the form and share views', () => {
     expect(stateFromPath(`${BASE}new`, BASE)).toEqual({
       view: 'new',
       sheet: DEFAULT_SHEET,
       flagged: false,
-      row: null,
+      staleEdit: false,
     })
     expect(stateFromPath(`${BASE}new/variety`, BASE)).toEqual({
       view: 'new',
       sheet: 'variety',
       flagged: false,
-      row: null,
-    })
-    expect(stateFromPath(`${BASE}edit/others/5/Other%20C`, BASE)).toEqual({
-      view: 'edit',
-      sheet: 'others',
-      flagged: false,
-      row: 5,
-      title: 'Other C',
-    })
-    expect(stateFromPath(`${BASE}edit/others/5/-`, BASE)).toEqual({
-      view: 'edit',
-      sheet: 'others',
-      flagged: false,
-      row: 5,
-      title: '',
+      staleEdit: false,
     })
     expect(stateFromPath(`${BASE}share`, BASE)).toEqual({
       view: 'share',
       sheet: DEFAULT_SHEET,
       flagged: false,
-      row: null,
+      staleEdit: false,
     })
+  })
+
+  it('folds old edit links into the sheet list with a stale flag', () => {
+    // 旧形式の編集リンクはどの形でも一覧へ倒す (復元しない)。
+    for (const [path, sheet] of [
+      [`${BASE}edit`, DEFAULT_SHEET],
+      [`${BASE}edit/others`, 'others'],
+      [`${BASE}edit/others/2`, 'others'],
+      [`${BASE}edit/others/2/x`, 'others'],
+      [`${BASE}edit/others/5/Other%20C`, 'others'],
+      [`${BASE}edit/others/5/-`, 'others'],
+      [`${BASE}edit/others/2/x/extra`, 'others'],
+      [`${BASE}edit/others/2/%E0%A4%A`, 'others'],
+      [`${BASE}edit/others/abc/x`, 'others'],
+      [`${BASE}edit/room/2/x`, 'room'],
+      [`${BASE}edit/all/2/x`, 'all'],
+      [`${BASE}edit/nope/2/x`, DEFAULT_SHEET],
+    ]) {
+      expect(stateFromPath(path, BASE)).toEqual({
+        view: 'list',
+        sheet,
+        flagged: false,
+        staleEdit: true,
+      })
+    }
   })
 
   it('falls back to the default list for malformed paths', () => {
@@ -195,15 +187,6 @@ describe('stateFromPath', () => {
       `${BASE}new/room`,
       `${BASE}new/all`,
       `${BASE}new/variety/extra`,
-      `${BASE}edit`,
-      `${BASE}edit/others`,
-      `${BASE}edit/others/2`,
-      `${BASE}edit/room/2/x`,
-      `${BASE}edit/all/2/x`,
-      `${BASE}edit/others/1/x`,
-      `${BASE}edit/others/abc/x`,
-      `${BASE}edit/others/2/x/extra`,
-      `${BASE}edit/others/2/%E0%A4%A`,
     ]) {
       expect(stateFromPath(path, BASE)).toEqual(defaultRouteState())
     }
@@ -226,8 +209,6 @@ describe('route round trip', () => {
       `${BASE}subscriptions/flagged`,
       `${BASE}new`,
       `${BASE}new/apps`,
-      `${BASE}edit/workman/2/Workman%20A`,
-      `${BASE}edit/workman/2/${encodeURIComponent('ノート/大')}`,
       `${BASE}share`,
     ]
     for (const path of paths) {
@@ -238,9 +219,12 @@ describe('route round trip', () => {
   it('rewrites non-canonical paths', () => {
     // 既定シートの素の一覧は base へそろう。
     expect(pathFromState(stateFromPath(`${BASE}workman`, BASE), BASE)).toBe(BASE)
-    // ゼロ詰めの行番号は数字へそろう。
-    expect(pathFromState(stateFromPath(`${BASE}edit/others/05/x`, BASE), BASE)).toBe(
-      `${BASE}edit/others/5/x`,
-    )
+    // 旧形式の編集リンクはそのシートの一覧へそろう。
+    expect(
+      pathFromState(stateFromPath(`${BASE}edit/others/05/x`, BASE), BASE),
+    ).toBe(`${BASE}others`)
+    expect(
+      pathFromState(stateFromPath(`${BASE}edit/workman/2/Workman%20A`, BASE), BASE),
+    ).toBe(BASE)
   })
 })

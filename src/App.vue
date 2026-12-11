@@ -52,9 +52,22 @@ const routeState = () => ({
       : tab.value,
   sheet: currentSheet.value,
   flagged: flagOnly.value,
-  row: editingRow.value,
-  title: editingRow.value === null ? null : editingTitle.value,
 })
+
+// 編集中だけ履歴エントリの state に、開いたアイテムの所在
+// (シート・行・開いた時点の名前) を残す。URL には載せない。
+// 戻る/進むで編集画面へ戻るとき、この 3 つが現在の一覧と
+// 一致するときだけフォームを開き直す (ずれていたら開かない)。
+const historyState = () =>
+  tab.value === 'form' && editingRow.value !== null
+    ? {
+        edit: {
+          sheet: currentSheet.value,
+          row: editingRow.value,
+          title: editingTitle.value,
+        },
+      }
+    : null
 
 // 画面状態を URL へ写す。タブ切り替えなどユーザーによる遷移では
 // 履歴を積み (push)、起動時の復元や popstate の後の正規化では
@@ -70,13 +83,20 @@ const syncUrl = (push) => {
     window.location.hash
   const current =
     window.location.pathname + window.location.search + window.location.hash
-  if (url === current) {
+  const state = historyState()
+  // 編集中はパスが一覧と同じでも履歴を積む: 「戻る」で
+  // フォームを閉じられるようにするため。
+  const editing = state !== null
+  if (url === current && !(push && editing)) {
+    // 履歴を足さない遷移 (フォームを閉じた等) は state だけ
+    // 現在のエントリに反映し、古い編集 state を残さない。
+    window.history.replaceState(state, '', url)
     return
   }
   if (push) {
-    window.history.pushState(null, '', url)
+    window.history.pushState(state, '', url)
   } else {
-    window.history.replaceState(null, '', url)
+    window.history.replaceState(state, '', url)
   }
 }
 
@@ -96,6 +116,12 @@ const applyRoute = async (pathname) => {
     editFromAll.value = false
     formStatus.value = ''
     tab.value = 'list'
+    if (state.staleEdit) {
+      // 旧形式の編集リンク (/edit/...) は復元しない: 行番号は
+      // ずれうるため、別のアイテムを誤って開くのを防ぐ。
+      notice.value =
+        '編集画面はリンクからは開けません。一覧からアイテムを選び直してください。'
+    }
     if (currentSheet.value !== state.sheet) {
       await admin.selectSheet(state.sheet)
     }
@@ -106,30 +132,34 @@ const applyRoute = async (pathname) => {
     tab.value = 'share'
     return
   }
-  // フォーム (new / edit)。先にシートをそろえる。
+  // 残るのは登録フォーム (new)。先にシートをそろえる。
   if (currentSheet.value !== state.sheet) {
     await admin.selectSheet(state.sheet)
   }
-  if (state.view === 'new') {
-    editingRow.value = null
-    form.value = blankForm()
-    if (genres.value.length > 0) {
-      form.value.genre = genres.value[0]
-    }
-    formStatus.value = ''
-    tab.value = 'form'
+  editingRow.value = null
+  form.value = blankForm()
+  if (genres.value.length > 0) {
+    form.value.genre = genres.value[0]
+  }
+  formStatus.value = ''
+  tab.value = 'form'
+}
+
+// 戻る/進むで編集画面へ戻る。履歴エントリに残した所在
+// (シート・行・名前) が現在の一覧と一致するときだけフォームを
+// 開き直す。行だけでは選び直さない (一覧が変わっていたら閉じる)。
+const restoreEditFromHistory = (edit) => {
+  if (
+    !edit ||
+    edit.sheet !== currentSheet.value ||
+    !Number.isInteger(edit.row)
+  ) {
     return
   }
-  const entry = items.value.find((item) => item.row === state.row)
-  if (!entry || String(entry.title ?? '') !== state.title) {
-    // 行がずれて別のアイテムがいる (または行自体が無い) ときは
-    // 編集フォームを開かず、そのシートの一覧へ倒す。
-    editingRow.value = null
-    form.value = blankForm()
-    formStatus.value = ''
-    notice.value =
-      '編集したいアイテムが見つかりませんでした。行がずれた可能性があります。'
-    tab.value = 'list'
+  const entry = items.value.find(
+    (item) => item.row === edit.row && String(item.title ?? '') === edit.title,
+  )
+  if (!entry) {
     return
   }
   editFromAll.value = false
@@ -142,11 +172,12 @@ const applyRoute = async (pathname) => {
 
 // 戻る/進む: URL から状態を復元し、正規形と違えば replace で
 // そろえる (履歴は足さない)。
-const onPopState = async () => {
+const onPopState = async (event) => {
   if (phase.value !== 'ready') {
     return
   }
   await applyRoute(window.location.pathname)
+  restoreEditFromHistory(event.state && event.state.edit)
   syncUrl(false)
 }
 
