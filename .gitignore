@@ -29,3 +29,5 @@ serve.log
 .github/skills/
 
 dist-staging
+
+/dist-verify

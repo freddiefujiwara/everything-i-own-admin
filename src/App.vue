@@ -11,6 +11,7 @@ import {
   formFromItem,
   shareLinkView,
 } from './utils/admin.js'
+import { pathFromState, stateFromPath } from './utils/route.js'
 import { THEME_KEY, applyTheme, nextTheme, resolveTheme } from './theme.js'
 import {
   formatShareExpiry,
@@ -36,6 +37,115 @@ const {
 const tab = ref('list')
 const flagOnly = ref(false)
 const themeButton = ref(null)
+
+// --- URL ⇄ 画面状態 (src/utils/route.js が純粋関数として担う) ---
+const BASE_URL = import.meta.env.BASE_URL
+
+// 現在の画面状態をルート状態へ写す。フォームは editingRow の有無で
+// 登録 (new) と編集 (edit) を分ける。
+const routeState = () => ({
+  view:
+    tab.value === 'form'
+      ? editingRow.value === null
+        ? 'new'
+        : 'edit'
+      : tab.value,
+  sheet: currentSheet.value,
+  flagged: flagOnly.value,
+})
+
+
+// 画面状態を URL へ写す。タブ切り替えなどユーザーによる遷移では
+// 履歴を積み (push)、起動時の復元や popstate の後の正規化では
+// 履歴を足さない (replace)。ハッシュ (#share=...) とクエリは
+// そのまま残す。
+const syncUrl = (push) => {
+  if (phase.value !== 'ready') {
+    return
+  }
+  const url =
+    pathFromState(routeState(), BASE_URL) +
+    window.location.search +
+    window.location.hash
+  const current =
+    window.location.pathname + window.location.search + window.location.hash
+  // 編集中は履歴を積まない: 個別アイテムを指す状態は URL にも
+  // 履歴エントリの state にも残さず、戻る/進む/リロードは
+  // 常に一覧などアイテムを選ばない画面へ解決する。
+  const editing = tab.value === 'form' && editingRow.value !== null
+  if (url === current || editing) {
+    window.history.replaceState(null, '', url)
+    return
+  }
+  if (push) {
+    window.history.pushState(null, '', url)
+  } else {
+    window.history.replaceState(null, '', url)
+  }
+}
+
+// URL が表す画面状態へ復元する (深リンク起動・ログイン直後・
+// popstate)。編集対象の行が見つからない (削除済み等) ときはその
+// シートの一覧へ倒す。共有セッションに共有タブは無いので、
+// share の深リンクも一覧へ倒す。
+const applyRoute = async (pathname) => {
+  const state = stateFromPath(pathname, BASE_URL)
+  if (state.view === 'share' && isShareSession.value) {
+    state.view = 'list'
+  }
+  flagOnly.value = state.flagged
+  if (state.view === 'list') {
+    editingRow.value = null
+    form.value = blankForm()
+    editFromAll.value = false
+    formStatus.value = ''
+    tab.value = 'list'
+    if (state.staleEdit) {
+      // 旧形式の編集リンク (/edit/...) は復元しない: 行番号は
+      // ずれうるため、別のアイテムを誤って開くのを防ぐ。
+      notice.value =
+        '編集画面はリンクからは開けません。一覧からアイテムを選び直してください。'
+    }
+    if (currentSheet.value !== state.sheet) {
+      await admin.selectSheet(state.sheet)
+    }
+    return
+  }
+  if (state.view === 'share') {
+    editingRow.value = null
+    tab.value = 'share'
+    return
+  }
+  // 残るのは登録フォーム (new)。先にシートをそろえる。
+  if (currentSheet.value !== state.sheet) {
+    await admin.selectSheet(state.sheet)
+  }
+  editingRow.value = null
+  form.value = blankForm()
+  if (genres.value.length > 0) {
+    form.value.genre = genres.value[0]
+  }
+  formStatus.value = ''
+  tab.value = 'form'
+}
+
+
+// 戻る/進む: URL から状態を復元し、正規形と違えば replace で
+// そろえる (履歴は足さない)。
+const onPopState = async () => {
+  if (phase.value !== 'ready') {
+    return
+  }
+  await applyRoute(window.location.pathname)
+  syncUrl(false)
+}
+
+// 起動時 (セッション復元・共有リンク・新規ログインの直後) に
+// 開かれた URL の画面を復元する。
+const applyInitialRoute = async () => {
+  await applyRoute(window.location.pathname)
+  syncUrl(false)
+}
 const theme = ref(resolveTheme(localStorage.getItem(THEME_KEY)))
 
 const applyCurrentTheme = () => {
@@ -60,6 +170,8 @@ const shareBanner = computed(() => {
 const blankForm = () => emptyItem()
 const form = ref(emptyItem())
 const editingRow = ref(null)
+// 開いた時点のアイテム名。編集 URL (edit/<sheet>/<row>/<title>) の
+// 名札で、復元時にその行がまだ同じアイテムか確かめる。
 // True while an edit opened from the cross-sheet (すべて) view is
 // in flight: the form works on the entry's own sheet and returns
 // to the cross-sheet view when it closes.
@@ -99,6 +211,7 @@ const openCreate = async () => {
   }
   formStatus.value = ''
   tab.value = 'form'
+  syncUrl(true)
 }
 
 const openEdit = async (entry) => {
@@ -113,6 +226,7 @@ const openEdit = async (entry) => {
   form.value = formFromItem(entry)
   formStatus.value = ''
   tab.value = 'form'
+  syncUrl(true)
 }
 
 const backToAllIfNeeded = async () => {
@@ -128,6 +242,7 @@ const cancelEdit = async () => {
   formStatus.value = ''
   await backToAllIfNeeded()
   tab.value = 'list'
+  syncUrl(true)
 }
 
 // Switching sheets from the create form resets the form.
@@ -139,11 +254,13 @@ const onFormSheet = async (key) => {
   if (genres.value.length > 0) {
     form.value.genre = genres.value[0]
   }
+  syncUrl(true)
 }
 
 const onListSheet = async (key) => {
   notice.value = ''
   await admin.selectSheet(key)
+  syncUrl(true)
 }
 
 const submit = async () => {
@@ -159,6 +276,7 @@ const submit = async () => {
       form.value = blankForm()
       await backToAllIfNeeded()
       tab.value = 'list'
+      syncUrl(true)
     } else {
       formStatus.value = res.error || '保存に失敗しました'
     }
@@ -195,6 +313,7 @@ const removeFromForm = async () => {
     formStatus.value = ''
     await backToAllIfNeeded()
     tab.value = 'list'
+    syncUrl(true)
   } else {
     formStatus.value = res.error || '削除に失敗しました'
   }
@@ -315,7 +434,12 @@ const initGoogleSignIn = (attempt = 0) => {
   }
   window.google.accounts.id.initialize({
     client_id: GOOGLE_CLIENT_ID,
-    callback: (response) => admin.onCredential(response.credential),
+    callback: async (response) => {
+      await admin.onCredential(response.credential)
+      if (phase.value === 'ready') {
+        await applyInitialRoute()
+      }
+    },
   })
   window.google.accounts.id.renderButton(document.getElementById('signin'), {
     theme: 'outline',
@@ -326,6 +450,7 @@ const initGoogleSignIn = (attempt = 0) => {
 }
 
 onUnmounted(() => {
+  window.removeEventListener('popstate', onPopState)
   if (googleScriptTimer !== null) {
     clearTimeout(googleScriptTimer)
     googleScriptTimer = null
@@ -347,11 +472,31 @@ watch(
 
 onMounted(async () => {
   applyCurrentTheme()
+  window.addEventListener('popstate', onPopState)
   if (await admin.initFromHash(window.location.hash)) {
+    await applyInitialRoute()
     return
   }
-  await admin.restoreSession()
+  if (await admin.restoreSession()) {
+    await applyInitialRoute()
+  }
 })
+
+// 一覧タブ・共有タブ・整理対象フィルターの遷移も URL へ写す。
+const navList = () => {
+  tab.value = 'list'
+  syncUrl(true)
+}
+
+const navShare = () => {
+  tab.value = 'share'
+  syncUrl(true)
+}
+
+const setFlagOnly = (value) => {
+  flagOnly.value = value
+  syncUrl(true)
+}
 
 const onLogout = () => {
   issuedShare.value = null
@@ -391,7 +536,7 @@ const onLogout = () => {
           class="main-tab"
           :class="{ active: tab === 'list' }"
           :aria-selected="tab === 'list'"
-          @click="tab = 'list'"
+          @click="navList"
         >
           一覧
         </button>
@@ -410,7 +555,7 @@ const onLogout = () => {
           class="main-tab"
           :class="{ active: tab === 'share' }"
           :aria-selected="tab === 'share'"
-          @click="tab = 'share'"
+          @click="navShare"
         >
           共有
         </button>
@@ -462,7 +607,7 @@ const onLogout = () => {
             :class="{ active: !flagOnly }"
             role="tab"
             :aria-selected="!flagOnly"
-            @click="flagOnly = false"
+            @click="setFlagOnly(false)"
           >
             すべて
           </button>
@@ -472,7 +617,7 @@ const onLogout = () => {
             :class="{ active: flagOnly }"
             role="tab"
             :aria-selected="flagOnly"
-            @click="flagOnly = true"
+            @click="setFlagOnly(true)"
           >
             整理対象のみ
           </button>

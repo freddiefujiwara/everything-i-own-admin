@@ -16,6 +16,16 @@ by the Rakuten ROOM sync and is not editable here.
     The genre is picked from a dropdown of the genres in use, and a
     subscription amount is entered yearly or monthly while the
     sheet's formulas derive the other side and the ratio.
+-   Every list-level view is a URL: the selected sheet, the tidy-up
+    filter, the create form and the share tab all live in the path,
+    so views can be bookmarked, shared, reloaded and reached with
+    the browser's back/forward buttons. Editing stays inside the
+    app: the spreadsheet has no stable item ID and row numbers
+    shift, so no persistent per-item URL is written and an old
+    /edit/... link falls back to the sheet's list without opening
+    an item. Editing is session-only: opening a form adds no
+    history entry and no item state, so back/forward and reload
+    always resolve to a non-item view without restoring an edit.
 -   Google sign-in restricted to the owner's account, plus temporary
     access links (one month) issued by the owner, the same scheme as
     the alarm, health and tweet admin sites.
