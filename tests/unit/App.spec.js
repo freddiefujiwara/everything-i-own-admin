@@ -81,6 +81,9 @@ beforeEach(() => {
   calls = []
   handler = defaultHandler
   gisCallback = null
+  // The app writes its view state to the URL; start every test from
+  // the bare root so a previous test's navigation does not leak in.
+  window.history.pushState(null, '', '/')
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url, opts) => {
@@ -1162,5 +1165,213 @@ describe('App product links', () => {
     expect(titleLinkOf(w, 'NHK').attributes('href')).toBe('https://www.nhk.or.jp/')
     const other = w.findAll('.alarm-row').find((r) => r.text().includes('Other C'))
     expect(other.find('.item-title a').exists()).toBe(false)
+  })
+})
+
+describe('App URL routes', () => {
+  const savedSession = () => {
+    localStorage.setItem('everything-i-own-admin-session-token', 'saved-token')
+    localStorage.setItem('everything-i-own-admin-session-email', 'owner@example.com')
+  }
+  const mountAt = async (path, hash = '') => {
+    window.history.pushState(null, '', path)
+    return mountApp(hash)
+  }
+  const mainTab = (w, label) =>
+    w.findAll('.main-tabs .main-tab').find((t) => t.text() === label)
+  const sheetPill = (w, label) =>
+    w.findAll('.sheet-tabs .builder-tab').find((t) => t.text() === label)
+  const filterTab = (w, label) =>
+    w
+      .findAll('.builder-tabs:not(.sheet-tabs) .builder-tab')
+      .find((t) => t.text() === label)
+
+  beforeEach(() => {
+    window.history.pushState(null, '', '/')
+  })
+
+  afterEach(() => {
+    window.history.pushState(null, '', '/')
+  })
+
+  it('restores the sheet from a deep link', async () => {
+    savedSession()
+    const w = await mountAt('/variety')
+    expect(w.text()).toContain('owner@example.com でログイン中')
+    expect(calls.some((c) => c.action === 'list_items' && c.sheet === 'variety')).toBe(true)
+    expect(window.location.pathname).toBe('/variety')
+  })
+
+  it('canonicalizes a non-canonical path on boot', async () => {
+    savedSession()
+    const w = await mountAt('/workman')
+    expect(w.text()).toContain('Workman A')
+    expect(window.location.pathname).toBe('/')
+  })
+
+  it('restores the flagged filter from a deep link', async () => {
+    savedSession()
+    const w = await mountAt('/room/flagged')
+    expect(w.text()).toContain('Room Lamp')
+    expect(w.text()).not.toContain('Room Bag')
+    expect(filterTab(w, '整理対象のみ').classes()).toContain('active')
+    expect(window.location.pathname).toBe('/room/flagged')
+  })
+
+  it('opens the create form from a deep link', async () => {
+    savedSession()
+    const w = await mountAt('/new/variety')
+    expect(w.text()).toContain('新しいアイテム')
+    expect(calls.some((c) => c.action === 'list_items' && c.sheet === 'variety')).toBe(true)
+    expect(window.location.pathname).toBe('/new/variety')
+  })
+
+  it('opens the create form with a blank genre when the genre list is empty', async () => {
+    savedSession()
+    handler = (body) =>
+      body.action === 'list_genres' ? { ok: true, genres: [] } : defaultHandler(body)
+    const w = await mountAt('/new')
+    expect(w.text()).toContain('新しいアイテム')
+    expect(w.find('#f-genre').element.value).toBe('')
+    expect(window.location.pathname).toBe('/new')
+  })
+
+  it('opens the edit form from a deep link', async () => {
+    savedSession()
+    const w = await mountAt('/edit/others/2')
+    expect(w.text()).toContain('アイテムを編集')
+    expect(w.find('#f-title').element.value).toBe('Other C')
+    expect(window.location.pathname).toBe('/edit/others/2')
+  })
+
+  it('falls back to the sheet list when the edited row is gone', async () => {
+    savedSession()
+    const w = await mountAt('/edit/others/99')
+    expect(w.text()).toContain('Other C')
+    expect(w.text()).not.toContain('アイテムを編集')
+    expect(window.location.pathname).toBe('/others')
+  })
+
+  it('opens the share tab from a deep link for the owner', async () => {
+    savedSession()
+    const w = await mountAt('/share')
+    expect(w.text()).toContain('一時アクセスリンク')
+    expect(window.location.pathname).toBe('/share')
+  })
+
+  it('drops the share deep link in a share session', async () => {
+    const w = await mountAt('/share', '#share=sharetoken123')
+    expect(w.text()).toContain('Workman A')
+    expect(w.text()).not.toContain('一時アクセスリンクを発行')
+    expect(window.location.pathname).toBe('/')
+    expect(window.location.hash).toBe('#share=sharetoken123')
+  })
+
+  it('shows the gate for a deep link and applies it after sign-in', async () => {
+    const w = await mountAt('/variety')
+    expect(w.text()).toContain('Googleログインが必要です')
+    await signIn()
+    expect(w.text()).toContain('owner@example.com でログイン中')
+    expect(calls.some((c) => c.action === 'list_items' && c.sheet === 'variety')).toBe(true)
+    expect(window.location.pathname).toBe('/variety')
+  })
+
+  it('stays at the gate on a failed sign-in without applying the route', async () => {
+    handler = (body) =>
+      body.action === 'exchange_session'
+        ? { ok: false, error: 'invalid' }
+        : defaultHandler(body)
+    const w = await mountAt('/variety')
+    await signIn()
+    expect(w.text()).toContain('ログインに失敗しました')
+    expect(calls.some((c) => c.action === 'list_items' && c.sheet === 'variety')).toBe(false)
+    expect(window.location.pathname).toBe('/variety')
+  })
+
+  it('writes navigation to the URL history', async () => {
+    const w = await mountApp()
+    await signIn()
+    await sheetPill(w, 'その他').trigger('click')
+    await flushPromises()
+    expect(window.location.pathname).toBe('/others')
+    await filterTab(w, '整理対象のみ').trigger('click')
+    await flushPromises()
+    expect(window.location.pathname).toBe('/others/flagged')
+    await filterTab(w, 'すべて').trigger('click')
+    await flushPromises()
+    expect(window.location.pathname).toBe('/others')
+    await mainTab(w, '登録').trigger('click')
+    await flushPromises()
+    expect(window.location.pathname).toBe('/new/others')
+    await sheetPill(w, 'ダイソー').trigger('click')
+    await flushPromises()
+    expect(window.location.pathname).toBe('/new/variety')
+    await mainTab(w, '一覧').trigger('click')
+    await flushPromises()
+    expect(window.location.pathname).toBe('/variety')
+    await mainTab(w, '共有').trigger('click')
+    await flushPromises()
+    expect(window.location.pathname).toBe('/share')
+    await mainTab(w, '一覧').trigger('click')
+    await flushPromises()
+    expect(window.location.pathname).toBe('/variety')
+  })
+
+  it('writes the edit URL when opening an item and the list URL when saving', async () => {
+    const w = await mountApp()
+    await signIn()
+    await w
+      .findAll('button')
+      .find((b) => b.attributes('aria-label') === '編集')
+      .trigger('click')
+    await flushPromises()
+    expect(window.location.pathname).toBe('/edit/workman/2')
+    await w.find('#f-title').setValue('Workman A2')
+    await w
+      .findAll('button')
+      .find((b) => b.text() === '更新する')
+      .trigger('click')
+    await flushPromises()
+    expect(window.location.pathname).toBe('/')
+  })
+
+  it('restores state on popstate', async () => {
+    const w = await mountApp()
+    await signIn()
+    await sheetPill(w, 'その他').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('Other C')
+    window.history.pushState(null, '', '/')
+    window.dispatchEvent(new Event('popstate'))
+    await flushPromises()
+    expect(w.text()).toContain('Workman A')
+    expect(window.location.pathname).toBe('/')
+  })
+
+  it('canonicalizes the path after popstate without adding history', async () => {
+    const w = await mountApp()
+    await signIn()
+    window.history.pushState(null, '', '/workman')
+    window.dispatchEvent(new Event('popstate'))
+    await flushPromises()
+    expect(w.text()).toContain('Workman A')
+    expect(window.location.pathname).toBe('/')
+  })
+
+  it('opens an edit from a popstate deep link', async () => {
+    const w = await mountApp()
+    await signIn()
+    window.history.pushState(null, '', '/edit/others/2')
+    window.dispatchEvent(new Event('popstate'))
+    await flushPromises()
+    expect(w.text()).toContain('アイテムを編集')
+    expect(w.find('#f-title').element.value).toBe('Other C')
+  })
+
+  it('ignores popstate at the gate', async () => {
+    const w = await mountApp()
+    window.dispatchEvent(new Event('popstate'))
+    await flushPromises()
+    expect(w.text()).toContain('Googleログインが必要です')
   })
 })
