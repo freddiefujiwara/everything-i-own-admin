@@ -684,3 +684,214 @@ describe('useAdmin read retries', () => {
     expect(genreCalls).toBe(2)
   })
 })
+
+describe('useAdmin delete without full reload', () => {
+  const ROW_A = { row: 2, title: 'A', image: '', url: '', price: 100, unit: 1, genre: 'G', comment: '' }
+  const ROW_B = { row: 3, title: 'B', image: '', url: '', price: 200, unit: 1, genre: 'G', comment: '' }
+  const signInOwner = (admin) => admin.onCredential(credential({ email: 'owner@example.com' }))
+
+  // A handler whose post-delete re-read of the deleted sheet stays
+  // pending until the test resolves it, so the "reconciling" state
+  // can be observed deterministically.
+  const deferredReconcile = (freshItems) => {
+    let deleted = false
+    let deferredUsed = false
+    let resolveReconcile
+    const calls = routeFetch((body) => {
+      if (body.action === 'exchange_session')
+        return { ok: true, session_token: 'sess-token', expires_at: '2026-12-11T00:00:00.000Z' }
+      if (body.action === 'delete_item') {
+        deleted = true
+        return { ok: true, row: body.row }
+      }
+      if (body.action === 'list_items') {
+        if (deleted && body.sheet === 'workman') {
+          if (!deferredUsed) {
+            deferredUsed = true
+            return new Promise((resolve) => {
+              resolveReconcile = () => resolve({ ok: true, sheet: body.sheet, items: freshItems })
+            })
+          }
+          return { ok: true, sheet: body.sheet, items: freshItems }
+        }
+        return { ok: true, sheet: body.sheet, items: [ROW_A, ROW_B] }
+      }
+      return { ok: true }
+    })
+    return {
+      calls,
+      resolve: async () => {
+        await vi.waitFor(() => expect(resolveReconcile).toBeDefined())
+        resolveReconcile()
+      },
+    }
+  }
+
+  it('removes only the deleted row on screen and re-reads the sheet in the background', async () => {
+    const { calls, resolve } = deferredReconcile([{ ...ROW_B, row: 2 }])
+    const admin = useAdmin()
+    await signInOwner(admin)
+    expect(admin.items.value).toEqual([ROW_A, ROW_B])
+
+    const res = await admin.deleteItem(2)
+    expect(res.ok).toBe(true)
+    // The deleted row is gone at once; the other rows stay put and
+    // the list is never hidden behind a loading state.
+    expect(admin.items.value).toEqual([ROW_B])
+    expect(admin.listStatus.value).toBe('1件')
+    expect(admin.loading.value).toBe(false)
+    expect(admin.isReconciling('workman')).toBe(true)
+    expect(calls.filter((c) => c.action === 'list_items')).toHaveLength(2)
+
+    await resolve()
+    await vi.waitFor(() => expect(admin.isReconciling('workman')).toBe(false))
+    // The re-read swaps in the fresh rows with their shifted numbers.
+    expect(admin.items.value).toEqual([{ ...ROW_B, row: 2 }])
+    expect(admin.listStatus.value).toBe('1件')
+  })
+
+  it('refuses row-keyed mutations against the sheet until the re-read returns', async () => {
+    const { calls, resolve } = deferredReconcile([{ ...ROW_B, row: 2 }])
+    const admin = useAdmin()
+    await signInOwner(admin)
+    await admin.deleteItem(2)
+    expect(admin.isReconciling('workman')).toBe(true)
+
+    for (const attempt of [
+      () => admin.deleteItem(3),
+      () => admin.updateItem(3, { title: 'X' }),
+      () => admin.setFlag({ row: 3 }, true),
+    ]) {
+      const res = await attempt()
+      expect(res.ok).toBe(false)
+      expect(res.error).toBe('最新の状態を確認しています。少し待ってからもう一度お試しください。')
+    }
+    const mutations = calls.filter((c) =>
+      ['delete_item', 'update_item', 'set_flag'].includes(c.action),
+    )
+    expect(mutations).toHaveLength(1)
+
+    await resolve()
+    await vi.waitFor(() => expect(admin.isReconciling('workman')).toBe(false))
+    const retry = await admin.setFlag({ row: 2 }, true)
+    expect(retry.ok).toBe(true)
+  })
+
+  it('keeps the cross-sheet list in sheet order when the deleted sheet is reconciled', async () => {
+    const { resolve } = deferredReconcile([{ ...ROW_B, row: 2 }])
+    const admin = useAdmin()
+    await signInOwner(admin)
+    await admin.selectSheet('all')
+    const before = admin.combined.value.map((entry) => `${entry.sheet}:${entry.title}`)
+    expect(before).toContain('workman:A')
+
+    await admin.deleteItem(2, 'workman')
+    // The deleted entry leaves the cross-sheet list at once; the
+    // other sheets' rows, including their own row-2 entries, stay.
+    expect(
+      admin.combined.value.some((entry) => entry.sheet === 'workman' && entry.title === 'A'),
+    ).toBe(false)
+    expect(admin.isReconciling('workman')).toBe(true)
+
+    await resolve()
+    await vi.waitFor(() => expect(admin.isReconciling('workman')).toBe(false))
+    const sheets = admin.combined.value.map((entry) => entry.sheet)
+    expect(sheets).toEqual([
+      'workman',
+      'variety',
+      'variety',
+      'others',
+      'others',
+      'room',
+      'room',
+      'apps',
+      'apps',
+      'subscriptions',
+      'subscriptions',
+    ])
+    const workman = admin.combined.value.find((entry) => entry.sheet === 'workman')
+    expect(workman).toMatchObject({ row: 2, title: 'B', kind: 'items' })
+  })
+
+  it('reports the server reason when the post-delete re-read fails, and stays blocked', async () => {
+    let deleted = false
+    let failedOnce = false
+    routeFetch((body) => {
+      if (body.action === 'exchange_session') return { ok: true, session_token: 'sess-token' }
+      if (body.action === 'delete_item') {
+        deleted = true
+        return { ok: true, row: body.row }
+      }
+      if (body.action === 'list_items') {
+        if (deleted && !failedOnce) {
+          failedOnce = true
+          return { ok: false, error: 'read failed' }
+        }
+        return deleted
+          ? { ok: true, sheet: body.sheet, items: [{ ...ROW_B, row: 2 }] }
+          : { ok: true, sheet: body.sheet, items: [ROW_A, ROW_B] }
+      }
+      return { ok: true }
+    })
+    const admin = useAdmin()
+    await signInOwner(admin)
+    const res = await admin.deleteItem(2)
+    expect(res.ok).toBe(true)
+    await vi.waitFor(() => expect(admin.listStatus.value).toBe('read failed'))
+    // The re-read failed, so the rows on screen may carry stale row
+    // numbers: mutations against the sheet stay refused.
+    expect(admin.isReconciling('workman')).toBe(true)
+    const blocked = await admin.deleteItem(3)
+    expect(blocked.ok).toBe(false)
+    expect(blocked.error).toBe('最新の状態を確認しています。少し待ってからもう一度お試しください。')
+    // A successful fresh read (here, the 再読み込み button's path)
+    // reconciles the rows and lifts the block.
+    await admin.reload()
+    expect(admin.isReconciling('workman')).toBe(false)
+    expect(admin.items.value).toEqual([{ ...ROW_B, row: 2 }])
+  })
+
+  it('uses the generic message when the post-delete re-read fails without a reason', async () => {
+    let deleted = false
+    routeFetch((body) => {
+      if (body.action === 'exchange_session') return { ok: true, session_token: 'sess-token' }
+      if (body.action === 'delete_item') {
+        deleted = true
+        return { ok: true, row: body.row }
+      }
+      if (body.action === 'list_items') {
+        return deleted ? { ok: false } : { ok: true, sheet: body.sheet, items: [ROW_A] }
+      }
+      return { ok: true }
+    })
+    const admin = useAdmin()
+    await signInOwner(admin)
+    await admin.deleteItem(2)
+    await vi.waitFor(() => expect(admin.listStatus.value).toBe('読み込みに失敗しました'))
+    expect(admin.isReconciling('workman')).toBe(true)
+  })
+
+  it('uses the generic message when the post-delete re-read cannot complete', async () => {
+    let deleted = false
+    routeFetch((body) => {
+      if (body.action === 'exchange_session') return { ok: true, session_token: 'sess-token' }
+      if (body.action === 'delete_item') {
+        deleted = true
+        return { ok: true, row: body.row }
+      }
+      if (body.action === 'list_items') {
+        if (deleted) throw new Error('Failed to fetch')
+        return { ok: true, sheet: body.sheet, items: [ROW_A] }
+      }
+      return { ok: true }
+    })
+    const admin = useAdmin()
+    await signInOwner(admin)
+    await admin.deleteItem(2)
+    // The read retries (500ms, 1500ms) run before the failure lands.
+    await vi.waitFor(() => expect(admin.listStatus.value).toBe('読み込みに失敗しました'), {
+      timeout: 10000,
+    })
+    expect(admin.isReconciling('workman')).toBe(true)
+  }, 15000)
+})
