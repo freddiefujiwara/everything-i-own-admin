@@ -2,13 +2,12 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ALL_TAB, GOOGLE_CLIENT_ID, SHEETS, sheetKind } from './constants/app.js'
 import { useAdmin } from './composables/useAdmin.js'
+import { useItemEditor } from './composables/useItemEditor.js'
 import ItemForm from './components/ItemForm.vue'
 import ItemRow from './components/ItemRow.vue'
 import SheetTabs from './components/SheetTabs.vue'
 import {
-  emptyItem,
   filterFlagged,
-  formFromItem,
   shareLinkView,
 } from './utils/admin.js'
 import { pathFromState, stateFromPath } from './utils/route.js'
@@ -28,7 +27,6 @@ const {
   currentSheet,
   items,
   combined,
-  genres,
   loading,
   listStatus,
   gateError,
@@ -37,6 +35,7 @@ const {
 const tab = ref('list')
 const flagOnly = ref(false)
 const themeButton = ref(null)
+const notice = ref('')
 
 // --- URL ⇄ 画面状態 (src/utils/route.js が純粋関数として担う) ---
 const BASE_URL = import.meta.env.BASE_URL
@@ -84,6 +83,37 @@ const syncUrl = (push) => {
   }
 }
 
+const {
+  form,
+  editingRow,
+  formStatus,
+  saving,
+  formTitle,
+  genreOptions,
+  formSheets,
+  resetForList,
+  prepareCreate,
+  openCreate,
+  openEdit,
+  cancelEdit,
+  onFormSheet,
+  submit,
+  removeFromForm,
+} = useItemEditor(admin, {
+  onOpen: () => {
+    tab.value = 'form'
+    syncUrl(true)
+  },
+  onClose: () => {
+    tab.value = 'list'
+    syncUrl(true)
+  },
+  onSheetChange: () => syncUrl(true),
+  onRemoved: () => {
+    notice.value = '削除しました'
+  },
+})
+
 // URL が表す画面状態へ復元する (深リンク起動・ログイン直後・
 // popstate)。編集対象の行が見つからない (削除済み等) ときはその
 // シートの一覧へ倒す。共有セッションに共有タブは無いので、
@@ -95,10 +125,7 @@ const applyRoute = async (pathname) => {
   }
   flagOnly.value = state.flagged
   if (state.view === 'list') {
-    editingRow.value = null
-    form.value = blankForm()
-    editFromAll.value = false
-    formStatus.value = ''
+    resetForList()
     tab.value = 'list'
     if (state.staleEdit) {
       // 旧形式の編集リンク (/edit/...) は復元しない: 行番号は
@@ -120,12 +147,7 @@ const applyRoute = async (pathname) => {
   if (currentSheet.value !== state.sheet) {
     await admin.selectSheet(state.sheet)
   }
-  editingRow.value = null
-  form.value = blankForm()
-  if (genres.value.length > 0) {
-    form.value.genre = genres.value[0]
-  }
-  formStatus.value = ''
+  prepareCreate()
   tab.value = 'form'
 }
 
@@ -166,125 +188,13 @@ const shareBanner = computed(() => {
   return `一時アクセスリンクで利用中（${formatShareExpiry(shareExpiresAt.value)} まで有効、${remaining}）`
 })
 
-// --- Entry form (登録 tab doubles as the edit form) ---
-const blankForm = () => emptyItem()
-const form = ref(emptyItem())
-const editingRow = ref(null)
-// 開いた時点のアイテム名。編集 URL (edit/<sheet>/<row>/<title>) の
-// 名札で、復元時にその行がまだ同じアイテムか確かめる。
-// True while an edit opened from the cross-sheet (すべて) view is
-// in flight: the form works on the entry's own sheet and returns
-// to the cross-sheet view when it closes.
-const editFromAll = ref(false)
-const formStatus = ref('')
-const saving = ref(false)
-const notice = ref('')
-
-// Genre dropdown options: the collected genres, plus the edited
-// entry's own genre when it is not among them (legacy values stay
-// selectable instead of being silently replaced).
-const genreOptions = computed(() => {
-  const options = [...genres.value]
-  const current = form.value.genre
-  if (current && !options.includes(current)) {
-    options.push(current)
-  }
-  return options
-})
-
-// The create/edit form covers only the writable sheets; the ROOM
-// tab is read-only, so it never appears among the form's sheets.
-const formSheets = SHEETS.filter((sheet) => sheet.kind !== 'room')
-
-// The list's tab bar: the cross-sheet すべて view first, then the
-// sheets themselves.
+// The list starts with the cross-sheet view, then the individual sheets.
 const listSheets = [ALL_TAB, ...SHEETS]
-
-const openCreate = async () => {
-  if (!formSheets.some((sheet) => sheet.key === currentSheet.value)) {
-    await admin.selectSheet(formSheets[0].key)
-  }
-  editingRow.value = null
-  form.value = blankForm()
-  if (genres.value.length > 0) {
-    form.value.genre = genres.value[0]
-  }
-  formStatus.value = ''
-  tab.value = 'form'
-  syncUrl(true)
-}
-
-const openEdit = async (entry) => {
-  // The form is bound to one sheet, so an edit opened from the
-  // cross-sheet view first moves to the entry's own sheet; closing
-  // the form then returns to the cross-sheet view.
-  editFromAll.value = currentSheet.value === ALL_TAB.key
-  if (editFromAll.value) {
-    await admin.selectSheet(entry.sheet)
-  }
-  editingRow.value = entry.row
-  form.value = formFromItem(entry)
-  formStatus.value = ''
-  tab.value = 'form'
-  syncUrl(true)
-}
-
-const backToAllIfNeeded = async () => {
-  if (editFromAll.value) {
-    editFromAll.value = false
-    await admin.selectSheet(ALL_TAB.key)
-  }
-}
-
-const cancelEdit = async () => {
-  editingRow.value = null
-  form.value = blankForm()
-  formStatus.value = ''
-  await backToAllIfNeeded()
-  tab.value = 'list'
-  syncUrl(true)
-}
-
-// Switching sheets from the create form resets the form.
-// The form's sheet pills render only in create mode, so switching
-// sheets there always resets the form.
-const onFormSheet = async (key) => {
-  await admin.selectSheet(key)
-  form.value = blankForm()
-  if (genres.value.length > 0) {
-    form.value.genre = genres.value[0]
-  }
-  syncUrl(true)
-}
 
 const onListSheet = async (key) => {
   notice.value = ''
   await admin.selectSheet(key)
   syncUrl(true)
-}
-
-const submit = async () => {
-  saving.value = true
-  formStatus.value = ''
-  try {
-    const res =
-      editingRow.value === null
-        ? await admin.createItem({ ...form.value })
-        : await admin.updateItem(editingRow.value, { ...form.value })
-    if (res.ok) {
-      editingRow.value = null
-      form.value = blankForm()
-      await backToAllIfNeeded()
-      tab.value = 'list'
-      syncUrl(true)
-    } else {
-      formStatus.value = res.error || '保存に失敗しました'
-    }
-  } catch {
-    formStatus.value = '保存に失敗しました'
-  } finally {
-    saving.value = false
-  }
 }
 
 const remove = async (entry) => {
@@ -297,26 +207,6 @@ const remove = async (entry) => {
   }
   const res = await admin.deleteItem(entry.row, sheet)
   notice.value = res.ok ? '削除しました' : res.error || '削除に失敗しました'
-}
-
-// The edit form carries its own delete button, mirroring the list.
-const removeFromForm = async () => {
-  const name = form.value.title
-  if (!window.confirm(`「${name}」を削除しますか？`)) {
-    return
-  }
-  const res = await admin.deleteItem(editingRow.value)
-  if (res.ok) {
-    notice.value = '削除しました'
-    editingRow.value = null
-    form.value = blankForm()
-    formStatus.value = ''
-    await backToAllIfNeeded()
-    tab.value = 'list'
-    syncUrl(true)
-  } else {
-    formStatus.value = res.error || '削除に失敗しました'
-  }
 }
 
 // The list filter: 整理対象のみ narrows the current sheet's rows to
@@ -338,10 +228,6 @@ const toggleFlag = async (entry) => {
     notice.value = res.error || 'フラグの更新に失敗しました'
   }
 }
-
-const formTitle = computed(() =>
-  editingRow.value === null ? '新しいアイテム' : 'アイテムを編集',
-)
 
 const listTitle = computed(() => {
   if (currentSheet.value === 'all') {
