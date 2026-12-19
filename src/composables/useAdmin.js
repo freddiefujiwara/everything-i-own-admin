@@ -2,7 +2,7 @@ import { ref } from 'vue'
 import { API_URL, SHEETS, sheetKind } from '../constants/app.js'
 import { callApi } from '../api.js'
 import { decodeJwtPayload } from '../auth.js'
-import { parseShareToken } from '../share.js'
+import { parseShareToken, shareSecondsLeft } from '../share.js'
 import {
   loadSavedSessionToken,
   loadSavedSessionEmail,
@@ -41,6 +41,23 @@ export function useAdmin() {
   let sessionToken = null
   let shareToken = null
 
+  // Per-sheet read cache for this session. A GAS read takes
+  // seconds, so each sheet is fetched at most once and tab
+  // switches re-serve the cached rows; mutations drop the
+  // affected sheet's entry before their reload. The cache lives
+  // in memory only, so a page reload always starts cold.
+  const sheetCache = new Map()
+
+  // The cache belongs to one signed-in session. Whenever a session
+  // starts or ends (sign-in, logout, an expired share link or owner
+  // session) the cache is dropped and the epoch moves on, so a read
+  // that was in flight across the change is not cached or served.
+  let sessionEpoch = 0
+  const resetSessionData = () => {
+    sessionEpoch += 1
+    sheetCache.clear()
+  }
+
   const isShareError = (res) =>
     Boolean(
       shareToken &&
@@ -57,10 +74,12 @@ export function useAdmin() {
       ? await callApi(API_URL, null, { ...body, share_token: shareToken })
       : await callApi(API_URL, null, { ...body, session_token: sessionToken })
     if (isShareError(res)) {
+      resetSessionData()
       phase.value = 'share-expired'
     } else if (isSessionError(res)) {
       // The saved owner session is dead (expired or revoked): drop
       // it and return to the sign-in gate, saying why.
+      resetSessionData()
       sessionToken = null
       clearSavedSession()
       gateError.value = 'ログインの有効期限が切れました。再度ログインしてください。'
@@ -94,27 +113,46 @@ export function useAdmin() {
     throw lastError
   }
 
-  // Per-sheet read cache for this session. A GAS read takes
-  // seconds, so each sheet is fetched at most once and tab
-  // switches re-serve the cached rows; mutations drop the
-  // affected sheet's entry before their reload. The cache lives
-  // in memory only, so a page reload always starts cold.
-  const sheetCache = new Map()
   const readSheet = async (key) => {
     if (sheetCache.has(key)) {
       return sheetCache.get(key)
     }
+    const epoch = sessionEpoch
     const res = await apiRead({ action: 'list_items', sheet: key })
-    if (res.ok) {
+    if (res.ok && epoch === sessionEpoch) {
       sheetCache.set(key, res)
     }
     return res
   }
 
+  // True while the page is signed in: the ready phase, and for a
+  // share link only until its expiry time. A share link that ran out
+  // on the clock (before any call noticed) drops the cache too.
+  const isSessionActive = () => {
+    if (phase.value !== 'ready') {
+      return false
+    }
+    if (isShareSession.value && shareSecondsLeft(shareExpiresAt.value, Date.now()) === 0) {
+      resetSessionData()
+      return false
+    }
+    return true
+  }
+
   // One sheet's rows for other callers (the WebMCP tools), through
-  // the same cache and without touching the list on screen.
+  // the same cache and without touching the list on screen. Answers
+  // only while the session is active, and never with rows read for
+  // a session that ended while the read was in flight.
+  const SIGNED_OUT = { ok: false, error: 'Signed out (or the share link expired).' }
   const readSheetItems = async (key) => {
+    if (!isSessionActive()) {
+      return SIGNED_OUT
+    }
+    const epoch = sessionEpoch
     const res = await readSheet(key)
+    if (epoch !== sessionEpoch || !isSessionActive()) {
+      return SIGNED_OUT
+    }
     return res.ok ? { ok: true, items: asEntries(res.items) } : res
   }
 
@@ -218,6 +256,7 @@ export function useAdmin() {
     if (!token) {
       return false
     }
+    resetSessionData()
     shareToken = token
     isShareSession.value = true
     phase.value = 'ready'
@@ -258,6 +297,7 @@ export function useAdmin() {
           : 'ログインに失敗しました。もう一度お試しください。'
       return
     }
+    resetSessionData()
     sessionToken = res.session_token
     saveSessionToken(sessionToken)
     saveSessionEmail(email.value)
@@ -276,6 +316,7 @@ export function useAdmin() {
       phase.value = 'gate'
       return false
     }
+    resetSessionData()
     sessionToken = saved
     email.value = loadSavedSessionEmail()
     phase.value = 'ready'
@@ -286,6 +327,7 @@ export function useAdmin() {
 
   const logout = () => {
     const endingSession = sessionToken
+    resetSessionData()
     sessionToken = null
     clearSavedSession()
     if (endingSession) {
@@ -474,6 +516,7 @@ export function useAdmin() {
     selectSheet,
     reload,
     readSheetItems,
+    isSessionActive,
     reconcilingSheets,
     isReconciling,
     createItem,

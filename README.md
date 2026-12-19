@@ -39,6 +39,10 @@ tools so an AI agent in the browser can read the list without
 clicking through it (`src/webmcp.js`, `src/webmcpTools.js`). They
 work only after sign-in (or with a share link), read the sheets
 through the page's own cached reads, and never write anything.
+After logout, an expired owner session or an expired share link
+(including one that ran out on the clock) every tool returns
+`{ error }`, and the read cache is dropped so no earlier rows are
+served.
 WebMCP is a Chrome origin trial: it needs the Chrome flag or an
 origin-trial token, and in other browsers nothing changes.
 

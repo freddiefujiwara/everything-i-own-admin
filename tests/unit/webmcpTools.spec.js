@@ -17,12 +17,16 @@ const ROWS = {
   subscriptions: [{ row: 2, title: 'Music', price: 'abc', unit: 0, genre: 'サブスクリプション', comment: 'family plan' }],
 }
 
-const fakeAdmin = (overrides = {}) => ({
-  phase: ref('ready'),
-  genres: ref(['衣料', '住まい']),
-  readSheetItems: vi.fn(async (key) => ({ ok: true, items: ROWS[key] })),
-  ...overrides,
-})
+const fakeAdmin = (overrides = {}) => {
+  const admin = {
+    phase: ref('ready'),
+    genres: ref(['衣料', '住まい']),
+    readSheetItems: vi.fn(async (key) => ({ ok: true, items: ROWS[key] })),
+    ...overrides,
+  }
+  admin.isSessionActive = () => admin.phase.value === 'ready'
+  return admin
+}
 
 const toolMap = (admin) =>
   Object.fromEntries(createBelongingsTools(admin).map((tool) => [tool.name, tool]))
@@ -30,6 +34,7 @@ const toolMap = (admin) =>
 afterEach(() => {
   delete document.modelContext
   vi.unstubAllGlobals()
+  vi.useRealTimers()
   localStorage.clear()
 })
 
@@ -140,11 +145,136 @@ describe('belongings WebMCP tools', () => {
       return { json: async () => ({ ok: true, genres: [] }) }
     }))
     const admin = useAdmin()
+    await admin.initFromHash('#share=tok')
+    await admin.selectSheet('variety')
+    calls.length = 0
+    const shownItems = admin.items.value
     expect(await admin.readSheetItems('workman')).toEqual({ ok: true, items: [{ row: 2, title: 'A' }] })
-    expect(await admin.readSheetItems('workman')).toEqual({ ok: true, items: [{ row: 2, title: 'A' }] })
+    expect(await admin.readSheetItems('apps')).toEqual({ ok: true, items: [{ row: 2, title: 'A' }] })
+    expect(await admin.readSheetItems('apps')).toEqual({ ok: true, items: [{ row: 2, title: 'A' }] })
     expect(calls).toEqual(['list_items'])
     expect(await admin.readSheetItems('room')).toMatchObject({ ok: false, error: 'nope' })
-    expect(admin.items.value).toEqual([])
+    expect(admin.items.value).toBe(shownItems)
+  })
+
+  it('stops answering and drops the cache after logout', async () => {
+    const reads = []
+    vi.stubGlobal('fetch', vi.fn(async (url, opts) => {
+      const body = JSON.parse(opts.body)
+      if (body.action === 'exchange_session') {
+        return { json: async () => ({ ok: true, session_token: 'sess' }) }
+      }
+      if (body.action === 'list_items') reads.push(body.sheet)
+      return { json: async () => ({ ok: true, items: [{ row: 2, title: 'Secret' }], genres: [] }) }
+    }))
+    const admin = useAdmin()
+    const tools = toolMap(admin)
+    await admin.onCredential('x.eyJlbWFpbCI6Im9AZXhhbXBsZS5jb20ifQ.s')
+    expect((await tools.list_belongings.execute({ sheet: 'workman' })).items[0].title).toBe('Secret')
+
+    admin.logout()
+    reads.length = 0
+    for (const tool of Object.values(tools)) {
+      expect((await tool.execute({ sheet: 'workman', row: 2 })).error).toMatch(/Not signed in/)
+    }
+    expect(await admin.readSheetItems('workman')).toMatchObject({ ok: false, error: /Signed out/ })
+    expect(reads).toEqual([])
+
+    // Signing in again reads fresh rows instead of the old session's cache.
+    await admin.onCredential('x.eyJlbWFpbCI6Im9AZXhhbXBsZS5jb20ifQ.s')
+    expect(reads).toEqual(['workman'])
+  })
+
+  it('does not cache or return rows read across a logout', async () => {
+    let release
+    vi.stubGlobal('fetch', vi.fn(async (url, opts) => {
+      const body = JSON.parse(opts.body)
+      if (body.action === 'list_items' && body.sheet === 'apps') {
+        await new Promise((resolve) => { release = resolve })
+      }
+      return { json: async () => ({ ok: true, items: [{ row: 2, title: 'Late' }], genres: [] }) }
+    }))
+    const admin = useAdmin()
+    await admin.initFromHash('#share=tok')
+    const pending = admin.readSheetItems('apps')
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+    admin.logout()
+    release()
+    expect(await pending).toMatchObject({ ok: false, error: /Signed out/ })
+
+    // The late rows were not cached for the next session either.
+    release = undefined
+    await admin.initFromHash('#share=tok2')
+    const next = admin.readSheetItems('apps')
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+    release()
+    expect(await next).toEqual({ ok: true, items: [{ row: 2, title: 'Late' }] })
+  })
+
+  it('stops answering once the share link has expired, even from the cache', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-19T00:00:00Z'))
+    const fetchMock = vi.fn(async () => ({
+      json: async () => ({
+        ok: true,
+        items: [{ row: 2, title: 'Cached' }],
+        genres: [],
+        _share: { expires_at: '2026-12-19T01:00:00Z' },
+      }),
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    const admin = useAdmin()
+    const tools = toolMap(admin)
+    await admin.initFromHash('#share=tok')
+    expect((await tools.list_belongings.execute({ sheet: 'workman' })).items[0].title).toBe('Cached')
+
+    vi.setSystemTime(new Date('2026-12-19T01:00:01Z'))
+    fetchMock.mockClear()
+    for (const tool of Object.values(tools)) {
+      expect((await tool.execute({ sheet: 'workman', row: 2 })).error).toMatch(/share link expired/)
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(admin.isSessionActive()).toBe(false)
+  })
+
+  it('drops the cache when the server rejects the share link or the session', async () => {
+    let reject = false
+    const reads = []
+    vi.stubGlobal('fetch', vi.fn(async (url, opts) => {
+      const body = JSON.parse(opts.body)
+      if (body.action === 'list_items') reads.push(body.sheet)
+      if (reject && body.sheet === 'apps') {
+        return { json: async () => ({ ok: false, error: reject }) }
+      }
+      return { json: async () => ({ ok: true, items: [{ row: 2, title: 'A' }], genres: [] }) }
+    }))
+    const share = useAdmin()
+    await share.initFromHash('#share=tok')
+    reject = 'share session expired or invalid'
+    expect(await share.readSheetItems('apps')).toMatchObject({ ok: false, error: /Signed out/ })
+    expect(share.phase.value).toBe('share-expired')
+
+    reject = false
+    localStorage.setItem('everything-i-own-admin-session-token', 'saved')
+    const owner = useAdmin()
+    await owner.restoreSession()
+    reads.length = 0
+    reject = 'session expired or invalid'
+    expect(await owner.readSheetItems('apps')).toMatchObject({ ok: false, error: /Signed out/ })
+    expect(owner.phase.value).toBe('gate')
+    reject = false
+    localStorage.setItem('everything-i-own-admin-session-token', 'saved')
+    await owner.restoreSession()
+    expect(reads).toEqual(['apps', 'workman'])
+  })
+
+  it('drops an answer when the page signs out while a tool reads', async () => {
+    const admin = fakeAdmin()
+    admin.readSheetItems = vi.fn(async (key) => {
+      admin.phase.value = 'gate'
+      return { ok: true, items: ROWS[key] }
+    })
+    expect((await toolMap(admin).list_belongings.execute()).error).toMatch(/Not signed in/)
   })
 
   it('is registered by the app on mount and removed on unmount', async () => {

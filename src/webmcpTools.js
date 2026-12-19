@@ -46,12 +46,13 @@ const row = (entry) => ({
 })
 
 /**
- * Builds the WebMCP tool list from the useAdmin() state: phase
- * (only 'ready' can read), genres and readSheetItems(key).
+ * Builds the WebMCP tool list from the useAdmin() state:
+ * isSessionActive() (signed in, share link not expired), genres and
+ * readSheetItems(key).
  */
 export function createBelongingsTools(admin) {
   const unavailable = () =>
-    admin.phase.value === 'ready'
+    admin.isSessionActive()
       ? null
       : { error: 'Not signed in (or the share link expired). Sign in on the page first.' }
 
@@ -76,7 +77,9 @@ export function createBelongingsTools(admin) {
       return blocked
     }
     try {
-      return await run(input ?? {})
+      const result = await run(input ?? {})
+      // Signed out (logout, expired share) while the read was in flight.
+      return unavailable() ?? result
     } catch (err) {
       return { error: `Could not read the list: ${String(err)}` }
     }
