@@ -111,6 +111,13 @@ export function useAdmin() {
     return res
   }
 
+  // One sheet's rows for other callers (the WebMCP tools), through
+  // the same cache and without touching the list on screen.
+  const readSheetItems = async (key) => {
+    const res = await readSheet(key)
+    return res.ok ? { ok: true, items: asEntries(res.items) } : res
+  }
+
   // The cross-sheet view's rows: every sheet's entries in SHEETS
   // order, each tagged with the sheet it came from (and its kind),
   // so the list can show a source badge and route flag writes back
@@ -466,6 +473,7 @@ export function useAdmin() {
     loadGenres,
     selectSheet,
     reload,
+    readSheetItems,
     reconcilingSheets,
     isReconciling,
     createItem,

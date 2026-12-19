@@ -17,6 +17,8 @@ import {
   formatShareRemaining,
   shareSecondsLeft,
 } from './share.js'
+import { registerWebMcpTools } from './webmcp.js'
+import { createBelongingsTools } from './webmcpTools.js'
 
 const admin = useAdmin()
 const {
@@ -367,6 +369,14 @@ onMounted(async () => {
     await applyInitialRoute()
   }
 })
+
+// WebMCP: read-only tools for AI agents in the browser (no-op in
+// browsers without WebMCP); unregistered when the app unmounts.
+let webMcpController = null
+onMounted(() => {
+  webMcpController = registerWebMcpTools(createBelongingsTools(admin))
+})
+onUnmounted(() => webMcpController?.abort())
 
 // 一覧タブ・共有タブ・整理対象フィルターの遷移も URL へ写す。
 const navList = () => {
