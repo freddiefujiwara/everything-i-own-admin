@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { API_URL, SHEETS, sheetKind } from '../constants/app.js'
+import { ALL_TAB, API_URL, SHEETS, sheetKind } from '../constants/app.js'
 import { callApi } from '../api.js'
 import { decodeJwtPayload } from '../auth.js'
 import { parseShareToken, shareSecondsLeft } from '../share.js'
@@ -44,6 +44,9 @@ export function useAdmin() {
 
   let sessionToken = null
   let shareToken = null
+
+  const ALL_KEY = ALL_TAB.key
+  const SIGNED_OUT = { ok: false, error: 'Signed out (or the share link expired).' }
 
   // Per-sheet read cache for this session. A GAS read takes
   // seconds, so each sheet is fetched at most once and tab
@@ -152,7 +155,6 @@ export function useAdmin() {
   // the screen's own caching stays as it is. They answer only while
   // the session is active, and never with data read for a session
   // that ended while the read was in flight.
-  const SIGNED_OUT = { ok: false, error: 'Signed out (or the share link expired).' }
   const freshRead = async (body, pick) => {
     if (!isSessionActive()) {
       return SIGNED_OUT
@@ -179,9 +181,14 @@ export function useAdmin() {
   // to the owning sheet. The sheets are read in parallel: one at a
   // time the view took as many slow GAS reads as there are sheets.
   const loadAll = async () => {
+    const epoch = sessionEpoch
     const results = await Promise.all(
       SHEETS.map(async (sheet) => ({ sheet, res: await readSheet(sheet.key) })),
     )
+    // Read for a session that ended meanwhile: show nothing of it.
+    if (epoch !== sessionEpoch) {
+      return SIGNED_OUT
+    }
     for (const { res } of results) {
       if (!res.ok) {
         listStatus.value = res.error || '読み込みに失敗しました'
@@ -214,7 +221,11 @@ export function useAdmin() {
       if (currentSheet.value === 'all') {
         return await loadAll()
       }
+      const epoch = sessionEpoch
       const res = await readSheet(currentSheet.value)
+      if (epoch !== sessionEpoch) {
+        return SIGNED_OUT
+      }
       if (!res.ok) {
         listStatus.value = res.error || '読み込みに失敗しました'
         return res
@@ -471,6 +482,17 @@ export function useAdmin() {
     return res
   }
 
+  // Take one deleted row off the lists on screen.
+  const removeRow = (sheet, row) => {
+    if (currentSheet.value === sheet) {
+      items.value = items.value.filter((item) => item.row !== row)
+    }
+    combined.value = combined.value.filter(
+      (entry) => !(entry.sheet === sheet && entry.row === row),
+    )
+    syncListStatus()
+  }
+
   // A successful delete removes just that row from the screen at
   // once; the full reload the list used to do is replaced by a
   // silent re-read (reconcileSheet) that picks up the shifted row
@@ -489,13 +511,7 @@ export function useAdmin() {
       row,
     })
     if (res.ok) {
-      if (currentSheet.value === sheet) {
-        items.value = items.value.filter((item) => item.row !== row)
-      }
-      combined.value = combined.value.filter(
-        (entry) => !(entry.sheet === sheet && entry.row === row),
-      )
-      syncListStatus()
+      removeRow(sheet, row)
     }
     // Not awaited: the caller can report the outcome right away
     // while the re-read finishes in the background. reconcileSheet
@@ -503,6 +519,111 @@ export function useAdmin() {
     reconcileSheet(sheet)
     return res
   }
+
+  // --- Writes for other callers (the WebMCP tools) ---
+  //
+  // The same session model as the tool reads: a tool takes the session
+  // epoch when it starts (toolSession), and every request it makes is
+  // sent only while that epoch is still the page's session, the
+  // session is active (signed in, share link not expired) and it is
+  // the one saved on this device: the owner session token still in
+  // localStorage (another tab may have signed out), or the share token
+  // still in the page's #share= link. The same check runs again when
+  // the response arrives, before the screen is refreshed or anything
+  // is returned. The writes use the screen's actions and refresh the
+  // screen the way the screen does after them.
+  const isDeviceSession = () =>
+    shareToken
+      ? parseShareToken(window.location.hash) === shareToken
+      : Boolean(sessionToken) && loadSavedSessionToken() === sessionToken
+
+  // The epoch a tool works under, or null when not signed in here.
+  const toolSession = () =>
+    isSessionActive() && isDeviceSession() ? sessionEpoch : null
+
+  const isToolSession = (epoch) => epoch !== null && toolSession() === epoch
+
+  const NOT_SENT = {
+    ok: false,
+    sessionEnded: true,
+    error: 'The session changed or ended. Nothing was written. Sign in on the page again.',
+  }
+  const ENDED_DURING = {
+    ok: false,
+    sessionEnded: true,
+    error:
+      'The session changed or ended while the request was out. Sign in on the page again and check the list: the change may have been saved.',
+  }
+
+  // Sends one mutation for `epoch`. `refresh` runs only when the
+  // session is still the same after the response.
+  const toolWrite = async (epoch, body, refresh) => {
+    if (!isToolSession(epoch)) {
+      return NOT_SENT
+    }
+    const res = await api(body)
+    if (!isToolSession(epoch)) {
+      return ENDED_DURING
+    }
+    refresh(res)
+    return res
+  }
+
+  // Drop a sheet's cached rows and, when that sheet (or the cross-sheet
+  // view) is on screen, read it again, as the screen does after a save.
+  // Not awaited: the tool answers at once, and a form being typed in
+  // keeps its own draft.
+  const refreshSheet = (sheet) => {
+    sheetCache.delete(sheet)
+    if (currentSheet.value === sheet || currentSheet.value === ALL_KEY) {
+      loadItems()
+    }
+  }
+
+  const toolCreateItem = (epoch, sheet, item) =>
+    toolWrite(epoch, { action: 'create_item', sheet, item }, (res) => {
+      if (res.ok) {
+        refreshSheet(sheet)
+      }
+    })
+
+  const toolUpdateItem = (epoch, sheet, row, item) =>
+    isReconciling(sheet)
+      ? Promise.resolve({ ok: false, error: RECONCILING_ERROR })
+      : toolWrite(epoch, { action: 'update_item', sheet, row, item }, (res) => {
+          if (res.ok) {
+            refreshSheet(sheet)
+          }
+        })
+
+  // Room entries are keyed by URL, like setFlag. The list is re-read
+  // whether or not the call succeeded, as setFlag does.
+  const toolSetFlag = (epoch, entry, flagged) => {
+    const sheet = entry.sheet
+    if (isReconciling(sheet)) {
+      return Promise.resolve({ ok: false, error: RECONCILING_ERROR })
+    }
+    const body = { action: 'set_flag', sheet, flagged }
+    if (sheet === 'room') {
+      body.url = entry.url
+    } else {
+      body.row = entry.row
+    }
+    return toolWrite(epoch, body, () => refreshSheet(sheet))
+  }
+
+  // Like deleteItem: drop the row from the screen at once, then
+  // re-read the sheet silently, with row-keyed writes blocked until
+  // the fresh row numbers arrive.
+  const toolDeleteItem = (epoch, sheet, row) =>
+    isReconciling(sheet)
+      ? Promise.resolve({ ok: false, error: RECONCILING_ERROR })
+      : toolWrite(epoch, { action: 'delete_item', sheet, row }, (res) => {
+          if (res.ok) {
+            removeRow(sheet, row)
+          }
+          reconcileSheet(sheet)
+        })
 
   const issueShare = async () =>
     callApi(API_URL, null, { action: 'issue_share', session_token: sessionToken })
@@ -533,6 +654,12 @@ export function useAdmin() {
     readSheetItems,
     readGenreNames,
     isSessionActive,
+    toolSession,
+    isToolSession,
+    toolCreateItem,
+    toolUpdateItem,
+    toolDeleteItem,
+    toolSetFlag,
     reconcilingSheets,
     isReconciling,
     createItem,

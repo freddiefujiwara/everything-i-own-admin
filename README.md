@@ -34,14 +34,14 @@ by the Rakuten ROOM sync and is not editable here.
 
 ## WebMCP Tools for AI Agents
 
-The page registers read-only [WebMCP](https://developer.chrome.com/docs/ai/webmcp)
-tools so an AI agent in the browser can read the list without
+The page registers [WebMCP](https://developer.chrome.com/docs/ai/webmcp)
+tools so an AI agent in the browser can read and edit the list without
 clicking through it (`src/webmcp.js`, `src/webmcpTools.js`). They
-work only after sign-in (or with a share link) and never write
-anything. Every tool call makes a fresh authenticated read from the
-API, never the page's cache alone, so the server checks the session or
-share link each time (a link revoked on the server gets `{ error }`);
-the page's own cache is left as it is.
+work only after sign-in (or with a share link). Every tool call makes
+a fresh authenticated read from the API, never the page's cache alone,
+so the server checks the session or share link each time (a link
+revoked on the server gets `{ error }`); the page's own cache is left
+as it is.
 After logout, an expired owner session or an expired share link
 (including one that ran out on the clock) every tool returns
 `{ error }`, and the read cache is dropped so no earlier rows are
@@ -49,11 +49,40 @@ served.
 WebMCP is a Chrome origin trial: it needs the Chrome flag or an
 origin-trial token, and in other browsers nothing changes.
 
+Read tools never write anything:
+
 | Tool | Returns |
 | --- | --- |
 | `get_belongings_summary` | Per sheet: item count, tidy-up flagged count and the sum of price × unit, plus the genres in use |
 | `list_belongings` | Items filtered by sheet, genre, text or tidy-up flag, with paging (limit 20, max 100) |
 | `get_belonging` | One item by sheet and row: comment, product link, ROOM link and image link |
+
+Write tools do what the page does, with the same everything-i-own-gas
+actions (`create_item`, `update_item`, `delete_item`, `set_flag`):
+
+| Tool | Does |
+| --- | --- |
+| `add_belonging` | Adds an item to a sheet (not ROOM): title, genre (one in use), price, unit, comment, product and image links |
+| `update_belonging` | Changes the given fields of one item (not ROOM); the rest stay as they are |
+| `delete_belonging` | Deletes one item (not ROOM). It cannot be undone, so it needs `confirm: true` (the page asks too) and is marked `destructiveHint` |
+| `set_belonging_flag` | Sets or clears the tidy-up flag (整理対象) on any sheet, ROOM included |
+
+A write tool takes the session epoch when it starts and sends its
+request only while that is still the page's session, the session is
+active and it is the one saved on this device (the owner session in
+localStorage, or the share token in the page's `#share=` link). It
+checks again when the response arrives: after a logout, another share
+link, or an expired session it writes nothing, or, if the request was
+already out, returns `{ error }` without refreshing the screen.
+Row-keyed writes first read the sheet fresh and need the row's
+current title (`expected_title`), because spreadsheet rows shift when a
+row above is deleted; they also wait while the page re-reads a sheet
+after a delete, or while an item of that sheet is open in the edit
+form. After a write the page refreshes the list the way it does after
+the same action on screen. The public list is published as a blog
+article, so the add, update and delete descriptions say that a change
+may become visible to other people. Issuing or revoking the temporary
+access link stays on the page only.
 
 ## Tech Stack
 

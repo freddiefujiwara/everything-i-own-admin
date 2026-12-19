@@ -18,7 +18,7 @@ import {
   shareSecondsLeft,
 } from './share.js'
 import { registerWebMcpTools } from './webmcp.js'
-import { createBelongingsTools } from './webmcpTools.js'
+import { createBelongingsTools, createBelongingsWriteTools } from './webmcpTools.js'
 
 const admin = useAdmin()
 const {
@@ -370,11 +370,19 @@ onMounted(async () => {
   }
 })
 
-// WebMCP: read-only tools for AI agents in the browser (no-op in
-// browsers without WebMCP); unregistered when the app unmounts.
+// WebMCP: tools for AI agents in the browser (no-op in browsers
+// without WebMCP); unregistered when the app unmounts. The write tools
+// act only as the page's signed-in session, and leave a sheet alone
+// while its item is open in the edit form.
 let webMcpController = null
 onMounted(() => {
-  webMcpController = registerWebMcpTools(createBelongingsTools(admin))
+  webMcpController = registerWebMcpTools([
+    ...createBelongingsTools(admin),
+    ...createBelongingsWriteTools(admin, {
+      isEditingSheet: (sheet) =>
+        tab.value === 'form' && editingRow.value !== null && currentSheet.value === sheet,
+    }),
+  ])
 })
 onUnmounted(() => webMcpController?.abort())
 
