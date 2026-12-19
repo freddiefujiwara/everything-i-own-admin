@@ -203,15 +203,6 @@ textarea {
   margin: 10px 0;
 }
 
-.block-label {
-  display: block;
-  margin: 10px 0 4px;
-}
-
-#speech-text {
-  width: 100%;
-}
-
 .share-url-input {
   width: min(560px, 100%);
   margin-right: 8px;
@@ -266,15 +257,6 @@ textarea {
   font-weight: 600;
 }
 
-.builder-block {
-  padding: 8px 0 4px;
-}
-
-#commands-panel h3 {
-  margin: 8px 0 4px;
-  font-size: 1rem;
-}
-
 .composer-row {
   display: flex;
   justify-content: space-between;
@@ -316,11 +298,6 @@ textarea {
   background: color-mix(in srgb, var(--flag) 14%, transparent);
   box-shadow: inset 4px 0 0 var(--flag);
   padding-left: 10px;
-}
-
-.alarm-time {
-  font-weight: 700;
-  white-space: nowrap;
 }
 
 .alarm-commands {
@@ -392,34 +369,6 @@ textarea {
   color: var(--muted);
   font-size: 11px;
   vertical-align: 1px;
-}
-
-.exec-block {
-  margin-top: 6px;
-}
-
-.exec-pre {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 8px 12px;
-  margin: 0;
-  font-size: 0.8rem;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.cmd-chip {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  background: var(--surface-elevated);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 6px 12px;
-  margin: 6px 0;
-  overflow-wrap: anywhere;
 }
 
 #status {
