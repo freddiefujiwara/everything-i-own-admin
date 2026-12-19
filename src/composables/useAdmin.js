@@ -20,6 +20,10 @@ const asEntries = (value) =>
     ? value.filter((entry) => entry !== null && typeof entry === 'object')
     : []
 
+// The genre names in a list_genres response: strings only.
+const genreNames = (value) =>
+  Array.isArray(value) ? value.filter((genre) => typeof genre === 'string') : []
+
 // State and API orchestration for the admin page, mirroring the alarm
 // site's main.js: the owner's session token (exchanged from the
 // Google ID token at sign-in) or a share token from a temporary
@@ -139,22 +143,35 @@ export function useAdmin() {
     return true
   }
 
-  // One sheet's rows for other callers (the WebMCP tools), through
-  // the same cache and without touching the list on screen. Answers
-  // only while the session is active, and never with rows read for
-  // a session that ended while the read was in flight.
+  // Reads for other callers (the WebMCP tools). They never answer
+  // from sheetCache: every call makes the same authenticated read the
+  // screen makes (apiRead, with its retries), so the server checks the
+  // session or share link each time and a revoked link gets the
+  // server's refusal, not rows cached earlier. The result is not
+  // written to the cache and does not touch the lists on screen, so
+  // the screen's own caching stays as it is. They answer only while
+  // the session is active, and never with data read for a session
+  // that ended while the read was in flight.
   const SIGNED_OUT = { ok: false, error: 'Signed out (or the share link expired).' }
-  const readSheetItems = async (key) => {
+  const freshRead = async (body, pick) => {
     if (!isSessionActive()) {
       return SIGNED_OUT
     }
     const epoch = sessionEpoch
-    const res = await readSheet(key)
+    const res = await apiRead(body)
     if (epoch !== sessionEpoch || !isSessionActive()) {
       return SIGNED_OUT
     }
-    return res.ok ? { ok: true, items: asEntries(res.items) } : res
+    return res.ok ? { ok: true, ...pick(res) } : res
   }
+
+  // One sheet's rows.
+  const readSheetItems = (key) =>
+    freshRead({ action: 'list_items', sheet: key }, (res) => ({ items: asEntries(res.items) }))
+
+  // The genre names, as the genre dropdown loads them.
+  const readGenreNames = () =>
+    freshRead({ action: 'list_genres' }, (res) => ({ genres: genreNames(res.genres) }))
 
   // The cross-sheet view's rows: every sheet's entries in SHEETS
   // order, each tagged with the sheet it came from (and its kind),
@@ -222,9 +239,7 @@ export function useAdmin() {
     try {
       const res = await apiRead({ action: 'list_genres' })
       if (res.ok) {
-        genres.value = Array.isArray(res.genres)
-          ? res.genres.filter((genre) => typeof genre === 'string')
-          : []
+        genres.value = genreNames(res.genres)
       }
       return res
     } catch (err) {
@@ -516,6 +531,7 @@ export function useAdmin() {
     selectSheet,
     reload,
     readSheetItems,
+    readGenreNames,
     isSessionActive,
     reconcilingSheets,
     isReconciling,

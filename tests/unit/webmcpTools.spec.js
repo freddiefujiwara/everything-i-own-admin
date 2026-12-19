@@ -20,8 +20,8 @@ const ROWS = {
 const fakeAdmin = (overrides = {}) => {
   const admin = {
     phase: ref('ready'),
-    genres: ref(['衣料', '住まい']),
     readSheetItems: vi.fn(async (key) => ({ ok: true, items: ROWS[key] })),
+    readGenreNames: vi.fn(async () => ({ ok: true, genres: ['衣料', '住まい'] })),
     ...overrides,
   }
   admin.isSessionActive = () => admin.phase.value === 'ready'
@@ -69,6 +69,10 @@ describe('belongings WebMCP tools', () => {
     expect((await blank.list_belongings.execute()).error).toMatch(/unknown error/)
     const throwing = toolMap(fakeAdmin({ readSheetItems: async () => { throw new Error('offline') } }))
     expect((await throwing.list_belongings.execute()).error).toMatch(/offline/)
+    const noGenres = toolMap(fakeAdmin({ readGenreNames: async () => ({ ok: false, error: 'denied' }) }))
+    expect((await noGenres.get_belongings_summary.execute()).error).toBe('Could not read the genres: denied')
+    const blankGenres = toolMap(fakeAdmin({ readGenreNames: async () => ({ ok: false }) }))
+    expect((await blankGenres.get_belongings_summary.execute()).error).toMatch(/unknown error/)
   })
 
   it('summarizes every sheet', async () => {
@@ -132,29 +136,95 @@ describe('belongings WebMCP tools', () => {
     })
   })
 
-  it('reads sheets through the admin cache without touching the list', async () => {
+  it('reads fresh from the server on every call, without the cache or the list', async () => {
     const calls = []
     vi.stubGlobal('fetch', vi.fn(async (url, opts) => {
       const body = JSON.parse(opts.body)
-      calls.push(body.action)
+      calls.push(body.sheet ? `${body.action}:${body.sheet}` : body.action)
       if (body.action === 'list_items') {
         return body.sheet === 'room'
           ? { json: async () => ({ ok: false, error: 'nope' }) }
           : { json: async () => ({ ok: true, items: [{ row: 2, title: 'A' }, null] }) }
       }
-      return { json: async () => ({ ok: true, genres: [] }) }
+      return { json: async () => ({ ok: true, genres: ['衣料', 3] }) }
     }))
     const admin = useAdmin()
     await admin.initFromHash('#share=tok')
     await admin.selectSheet('variety')
     calls.length = 0
     const shownItems = admin.items.value
-    expect(await admin.readSheetItems('workman')).toEqual({ ok: true, items: [{ row: 2, title: 'A' }] })
+    // variety is in the screen's cache, but the tool read goes to the server anyway.
+    expect(await admin.readSheetItems('variety')).toEqual({ ok: true, items: [{ row: 2, title: 'A' }] })
     expect(await admin.readSheetItems('apps')).toEqual({ ok: true, items: [{ row: 2, title: 'A' }] })
     expect(await admin.readSheetItems('apps')).toEqual({ ok: true, items: [{ row: 2, title: 'A' }] })
-    expect(calls).toEqual(['list_items'])
+    expect(await admin.readGenreNames()).toEqual({ ok: true, genres: ['衣料'] })
+    expect(calls).toEqual(['list_items:variety', 'list_items:apps', 'list_items:apps', 'list_genres'])
     expect(await admin.readSheetItems('room')).toMatchObject({ ok: false, error: 'nope' })
     expect(admin.items.value).toBe(shownItems)
+
+    // The screen's own caching is unchanged: switching tabs re-serves its cache,
+    // and the tool reads did not fill it (apps is read once by the screen).
+    calls.length = 0
+    await admin.selectSheet('workman')
+    await admin.selectSheet('variety')
+    await admin.selectSheet('apps')
+    await admin.selectSheet('apps')
+    expect(calls).toEqual(['list_items:apps'])
+  })
+
+  it('returns the server refusal after an earlier cached success (revoked share link)', async () => {
+    let refusal = null
+    vi.stubGlobal('fetch', vi.fn(async (url, opts) => {
+      const body = JSON.parse(opts.body)
+      if (refusal && body.action !== 'revoke_session') {
+        return { json: async () => ({ ok: false, error: refusal }) }
+      }
+      return { json: async () => ({ ok: true, items: [{ row: 2, title: 'Shared' }], genres: ['衣料'] }) }
+    }))
+    const admin = useAdmin()
+    const tools = toolMap(admin)
+    await admin.initFromHash('#share=tok')
+    expect((await tools.list_belongings.execute({ sheet: 'workman' })).items[0].title).toBe('Shared')
+    expect((await tools.get_belongings_summary.execute()).genres).toEqual(['衣料'])
+
+    // The owner revoked the link on the server; workman is still in the screen's cache.
+    refusal = 'share session revoked'
+    expect(await tools.list_belongings.execute({ sheet: 'workman' })).toEqual({
+      error: 'Not signed in (or the share link expired). Sign in on the page first.',
+    })
+    expect(admin.phase.value).toBe('share-expired')
+    for (const tool of Object.values(tools)) {
+      expect((await tool.execute({ sheet: 'workman', row: 2 })).error).toMatch(/Not signed in/)
+    }
+  })
+
+  it('returns any other server refusal instead of cached rows', async () => {
+    let refusal = null
+    const reads = []
+    vi.stubGlobal('fetch', vi.fn(async (url, opts) => {
+      const body = JSON.parse(opts.body)
+      if (body.action === 'list_items') reads.push(body.sheet)
+      if (refusal) {
+        return { json: async () => ({ ok: false, error: refusal }) }
+      }
+      return { json: async () => ({ ok: true, items: [{ row: 2, title: 'Mine' }], genres: [] }) }
+    }))
+    localStorage.setItem('everything-i-own-admin-session-token', 'saved')
+    const admin = useAdmin()
+    const tools = toolMap(admin)
+    await admin.restoreSession()
+    expect((await tools.get_belonging.execute({ sheet: 'workman', row: 2 })).title).toBe('Mine')
+
+    refusal = 'forbidden'
+    expect(await tools.get_belonging.execute({ sheet: 'workman', row: 2 })).toEqual({
+      error: 'Could not read the list: forbidden',
+    })
+    expect((await tools.get_belongings_summary.execute()).error).toMatch(/forbidden/)
+    // The screen still serves its own cache for workman, as before.
+    reads.length = 0
+    await admin.selectSheet('workman')
+    expect(reads).toEqual([])
+    expect(admin.items.value[0].title).toBe('Mine')
   })
 
   it('stops answering and drops the cache after logout', async () => {

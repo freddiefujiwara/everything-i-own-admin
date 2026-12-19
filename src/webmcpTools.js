@@ -2,7 +2,9 @@ import { SHEETS } from './constants/app.js'
 import { isFlagged } from './utils/admin.js'
 
 // WebMCP tools for the belongings list: read-only views of what the
-// page can show, read through the admin's own cached sheet reads.
+// page can show. Every call makes a fresh authenticated read (never
+// the screen's cache alone), so the server re-checks the session or
+// share link each time.
 
 const MAX_TEXT = 500
 const SHEET_KEYS = SHEETS.map((sheet) => sheet.key)
@@ -47,8 +49,9 @@ const row = (entry) => ({
 
 /**
  * Builds the WebMCP tool list from the useAdmin() state:
- * isSessionActive() (signed in, share link not expired), genres and
- * readSheetItems(key).
+ * isSessionActive() (signed in, share link not expired),
+ * readSheetItems(key) and readGenreNames(), which both read fresh
+ * from the server on every call.
  */
 export function createBelongingsTools(admin) {
   const unavailable = () =>
@@ -93,9 +96,15 @@ export function createBelongingsTools(admin) {
       inputSchema: { type: 'object', properties: {} },
       annotations: { readOnlyHint: true },
       execute: safely(async () => {
-        const read = await readSheets(SHEET_KEYS)
+        const [read, genreRead] = await Promise.all([
+          readSheets(SHEET_KEYS),
+          admin.readGenreNames(),
+        ])
         if (read.error) {
           return read
+        }
+        if (!genreRead.ok) {
+          return { error: `Could not read the genres: ${genreRead.error || 'unknown error'}` }
         }
         const sheets = read.bySheet.map(({ key, entries }, index) => ({
           key,
@@ -110,7 +119,7 @@ export function createBelongingsTools(admin) {
         return {
           total_items: sheets.reduce((sum, sheet) => sum + sheet.items, 0),
           sheets,
-          genres: admin.genres.value.slice(0, 100),
+          genres: genreRead.genres.slice(0, 100),
         }
       }),
     },

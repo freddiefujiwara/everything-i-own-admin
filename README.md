@@ -37,8 +37,11 @@ by the Rakuten ROOM sync and is not editable here.
 The page registers read-only [WebMCP](https://developer.chrome.com/docs/ai/webmcp)
 tools so an AI agent in the browser can read the list without
 clicking through it (`src/webmcp.js`, `src/webmcpTools.js`). They
-work only after sign-in (or with a share link), read the sheets
-through the page's own cached reads, and never write anything.
+work only after sign-in (or with a share link) and never write
+anything. Every tool call makes a fresh authenticated read from the
+API, never the page's cache alone, so the server checks the session or
+share link each time (a link revoked on the server gets `{ error }`);
+the page's own cache is left as it is.
 After logout, an expired owner session or an expired share link
 (including one that ran out on the clock) every tool returns
 `{ error }`, and the read cache is dropped so no earlier rows are
