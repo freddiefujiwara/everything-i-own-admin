@@ -32,6 +32,29 @@ by the Rakuten ROOM sync and is not editable here.
 -   Writes go through the everything-i-own-gas admin API (doPost), which
     verifies the ID token or share token before touching the sheet.
 
+## WebMCP Tools for AI Agents
+
+The page registers read-only [WebMCP](https://developer.chrome.com/docs/ai/webmcp)
+tools so an AI agent in the browser can read the list without
+clicking through it (`src/webmcp.js`, `src/webmcpTools.js`). They
+work only after sign-in (or with a share link) and never write
+anything. Every tool call makes a fresh authenticated read from the
+API, never the page's cache alone, so the server checks the session or
+share link each time (a link revoked on the server gets `{ error }`);
+the page's own cache is left as it is.
+After logout, an expired owner session or an expired share link
+(including one that ran out on the clock) every tool returns
+`{ error }`, and the read cache is dropped so no earlier rows are
+served.
+WebMCP is a Chrome origin trial: it needs the Chrome flag or an
+origin-trial token, and in other browsers nothing changes.
+
+| Tool | Returns |
+| --- | --- |
+| `get_belongings_summary` | Per sheet: item count, tidy-up flagged count and the sum of price × unit, plus the genres in use |
+| `list_belongings` | Items filtered by sheet, genre, text or tidy-up flag, with paging (limit 20, max 100) |
+| `get_belonging` | One item by sheet and row: comment, product link, ROOM link and image link |
+
 ## Tech Stack
 
 -   [Vue.js 3](https://vuejs.org/)
