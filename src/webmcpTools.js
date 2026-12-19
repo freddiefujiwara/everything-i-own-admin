@@ -345,9 +345,6 @@ export function createBelongingsWriteTools(admin, { isEditingSheet = () => false
     if (typeof input.expected_title !== 'string' || !input.expected_title.trim()) {
       return { error: 'expected_title is required: the title list_belongings showed for this row.' }
     }
-    if (admin.isReconciling(input.sheet)) {
-      return { error: 'The page is re-reading this sheet after a delete. Try again in a moment.' }
-    }
     const read = await admin.readSheetItems(input.sheet)
     if (!admin.isToolSession(epoch)) {
       return SESSION_CHANGED
@@ -371,6 +368,26 @@ export function createBelongingsWriteTools(admin, { isEditingSheet = () => false
     isEditingSheet(sheet)
       ? { error: 'An item on this sheet is open in the page\'s edit form. Finish or cancel that edit first.' }
       : null
+
+  const BUSY = { error: 'This sheet is busy (re-reading after a delete, or another change is in progress). Try again in a moment.' }
+
+  // Run a row-numbered change with the sheet locked from the fresh
+  // read of the row until the write is sent and any re-read has
+  // started, so nothing else can shift the rows in between.
+  const withRowLock = async (sheet, run) => {
+    if (!SHEET_KEYS.includes(sheet)) {
+      return run(null)
+    }
+    const lock = admin.lockSheetForTool(sheet)
+    if (!lock) {
+      return BUSY
+    }
+    try {
+      return await run(lock)
+    } finally {
+      admin.unlockSheetForTool(lock)
+    }
+  }
 
   // A genre must be one the page offers (the genres in use), read fresh.
   const checkGenre = async (genre, epoch, keep) => {
@@ -446,20 +463,27 @@ export function createBelongingsWriteTools(admin, { isEditingSheet = () => false
         if (blocked) {
           return blocked
         }
-        const found = await findRow(input, epoch, WRITABLE_KEYS)
-        if (found.error) {
-          return found
-        }
-        const badGenre = await checkGenre(parsed.fields.genre, epoch, found.entry.genre)
-        if (badGenre) {
-          return badGenre
-        }
-        const item = { ...formFromItem(found.entry), ...parsed.fields }
-        const res = await admin.toolUpdateItem(epoch, input.sheet, found.entry.row, item)
-        if (!res.ok) {
-          return fail(res, 'update the item')
-        }
-        return { ok: true, updated: { sheet: input.sheet, row: found.entry.row, title: item.title }, changed: parsed.changed }
+        return withRowLock(input.sheet, async (lock) => {
+          const found = await findRow(input, epoch, WRITABLE_KEYS)
+          if (found.error) {
+            return found
+          }
+          const badGenre = await checkGenre(parsed.fields.genre, epoch, found.entry.genre)
+          if (badGenre) {
+            return badGenre
+          }
+          // The edit form may have opened while the row was read.
+          const stillBlocked = editingBlock(input.sheet)
+          if (stillBlocked) {
+            return stillBlocked
+          }
+          const item = { ...formFromItem(found.entry), ...parsed.fields }
+          const res = await admin.toolUpdateItem(epoch, input.sheet, found.entry.row, item, lock)
+          if (!res.ok) {
+            return fail(res, 'update the item')
+          }
+          return { ok: true, updated: { sheet: input.sheet, row: found.entry.row, title: item.title }, changed: parsed.changed }
+        })
       }),
     },
     {
@@ -482,15 +506,22 @@ export function createBelongingsWriteTools(admin, { isEditingSheet = () => false
         if (blocked) {
           return blocked
         }
-        const found = await findRow(input, epoch, WRITABLE_KEYS)
-        if (found.error) {
-          return found
-        }
-        const res = await admin.toolDeleteItem(epoch, input.sheet, found.entry.row)
-        if (!res.ok) {
-          return fail(res, 'delete the item')
-        }
-        return { ok: true, deleted: { sheet: input.sheet, row: found.entry.row, title: trimText(found.entry.title, 200) } }
+        return withRowLock(input.sheet, async (lock) => {
+          const found = await findRow(input, epoch, WRITABLE_KEYS)
+          if (found.error) {
+            return found
+          }
+          // The edit form may have opened while the row was read.
+          const stillBlocked = editingBlock(input.sheet)
+          if (stillBlocked) {
+            return stillBlocked
+          }
+          const res = await admin.toolDeleteItem(epoch, input.sheet, found.entry.row, lock)
+          if (!res.ok) {
+            return fail(res, 'delete the item')
+          }
+          return { ok: true, deleted: { sheet: input.sheet, row: found.entry.row, title: trimText(found.entry.title, 200) } }
+        })
       }),
     },
     {
@@ -510,15 +541,17 @@ export function createBelongingsWriteTools(admin, { isEditingSheet = () => false
         if (typeof input.flagged !== 'boolean') {
           return { error: 'flagged must be true or false.' }
         }
-        const found = await findRow(input, epoch, SHEET_KEYS)
-        if (found.error) {
-          return found
-        }
-        const res = await admin.toolSetFlag(epoch, found.entry, input.flagged)
-        if (!res.ok) {
-          return fail(res, 'set the flag')
-        }
-        return { ok: true, sheet: input.sheet, row: found.entry.row, title: trimText(found.entry.title, 200), flagged: input.flagged }
+        return withRowLock(input.sheet, async (lock) => {
+          const found = await findRow(input, epoch, SHEET_KEYS)
+          if (found.error) {
+            return found
+          }
+          const res = await admin.toolSetFlag(epoch, found.entry, input.flagged, lock)
+          if (!res.ok) {
+            return fail(res, 'set the flag')
+          }
+          return { ok: true, sheet: input.sheet, row: found.entry.row, title: trimText(found.entry.title, 200), flagged: input.flagged }
+        })
       }),
     },
   ]

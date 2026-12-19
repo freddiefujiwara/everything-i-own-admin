@@ -21,6 +21,8 @@ const fakeAdmin = (overrides = {}) => {
     toolSession: vi.fn(() => admin.epoch),
     isToolSession: vi.fn((epoch) => epoch !== null && epoch === admin.epoch),
     isReconciling: vi.fn(() => false),
+    lockSheetForTool: vi.fn((sheet) => (admin.isReconciling(sheet) ? null : { sheet })),
+    unlockSheetForTool: vi.fn(),
     readSheetItems: vi.fn(async (key) => ({ ok: true, items: ROWS[key] ?? [] })),
     readGenreNames: vi.fn(async () => ({ ok: true, genres: ['衣料', '住まい'] })),
     toolCreateItem: vi.fn(async () => ({ ok: true })),
@@ -150,7 +152,8 @@ describe('belongings WebMCP write tools (tool logic)', () => {
     expect(admin.readGenreNames).not.toHaveBeenCalled()
     expect(admin.toolUpdateItem).toHaveBeenCalledWith(1, 'workman', 2, {
       title: 'Rain jacket', image: 'https://img.example/a.jpg', url: 'https://example.com/a', price: 1500, unit: 1, genre: '衣料', comment: 'Navy',
-    })
+    }, { sheet: 'workman' })
+    expect(admin.unlockSheetForTool).toHaveBeenCalledWith({ sheet: 'workman' })
     expect(result).toEqual({ ok: true, updated: { sheet: 'workman', row: 2, title: 'Rain jacket' }, changed: ['unit', 'comment'] })
 
     // The row's own genre needs no lookup; another one is checked.
@@ -193,7 +196,7 @@ describe('belongings WebMCP write tools (tool logic)', () => {
     const admin = fakeAdmin({ isReconciling: vi.fn((sheet) => sheet === 'workman') })
     const tools = toolsOf(admin)
     expect((await tools.set_belonging_flag.execute({ sheet: 'workman', row: 2, expected_title: 'Rain jacket', flagged: true })).error)
-      .toMatch(/re-reading this sheet/)
+      .toMatch(/This sheet is busy/)
 
     const editing = fakeAdmin()
     const editTools = toolsOf(editing, { isEditingSheet: (sheet) => sheet === 'workman' })
@@ -211,10 +214,36 @@ describe('belongings WebMCP write tools (tool logic)', () => {
     const tools = toolsOf(admin)
     expect(await tools.delete_belonging.execute({ sheet: 'workman', row: 3, expected_title: 'Gloves', confirm: true }))
       .toEqual({ ok: true, deleted: { sheet: 'workman', row: 3, title: 'Gloves' } })
-    expect(admin.toolDeleteItem).toHaveBeenCalledWith(1, 'workman', 3)
+    expect(admin.toolDeleteItem).toHaveBeenCalledWith(1, 'workman', 3, { sheet: 'workman' })
     expect(await tools.set_belonging_flag.execute({ sheet: 'room', row: 2, expected_title: 'Lamp', flagged: false }))
       .toEqual({ ok: true, sheet: 'room', row: 2, title: 'Lamp', flagged: false })
-    expect(admin.toolSetFlag).toHaveBeenCalledWith(1, { ...ROWS.room[0], sheet: 'room' }, false)
+    expect(admin.toolSetFlag).toHaveBeenCalledWith(1, { ...ROWS.room[0], sheet: 'room' }, false, { sheet: 'room' })
+    // Every lock taken is given back.
+    expect(admin.unlockSheetForTool).toHaveBeenCalledTimes(admin.lockSheetForTool.mock.calls.length)
+  })
+
+  it('refuses when the edit form opens while the row is being read', async () => {
+    let editing = false
+    const admin = fakeAdmin()
+    admin.readSheetItems = vi.fn(async (key) => {
+      editing = true // the user opened the editor meanwhile
+      return { ok: true, items: ROWS[key] }
+    })
+    const tools = toolsOf(admin, { isEditingSheet: () => editing })
+    expect((await tools.delete_belonging.execute({ sheet: 'workman', row: 3, expected_title: 'Gloves', confirm: true })).error)
+      .toMatch(/open in the page's edit form/)
+    editing = false
+    expect((await tools.update_belonging.execute({ sheet: 'workman', row: 3, expected_title: 'Gloves', comment: 'x' })).error)
+      .toMatch(/open in the page's edit form/)
+    expect(writes(admin)).toBe(0)
+    expect(admin.unlockSheetForTool).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not lock for an unknown sheet', async () => {
+    const admin = fakeAdmin()
+    expect((await toolsOf(admin).set_belonging_flag.execute({ sheet: 'nope', row: 2, expected_title: 'x', flagged: true })).error)
+      .toMatch(/sheet must be one of/)
+    expect(admin.lockSheetForTool).not.toHaveBeenCalled()
   })
 
   it('writes nothing when the session changes during the fresh read', async () => {
@@ -418,6 +447,50 @@ describe('belongings WebMCP write tools (session model, real useAdmin)', () => {
     expect(await admin.toolSetFlag(epoch, { sheet: 'workman', row: 2 }, true)).toMatchObject({ error: /最新の状態/ })
     release()
     await flushPromises()
+  })
+
+  it('runs one row change per sheet at a time, so two deletes cannot hit the wrong row', async () => {
+    const sheetRows = [
+      { row: 2, title: 'A' },
+      { row: 3, title: 'B' },
+      { row: 4, title: 'C' },
+    ]
+    let releaseRead
+    const { admin, tools } = await ownerAdmin()
+    const calls = stubApi(async (body) => {
+      if (body.action === 'list_items' && body.sheet === 'workman' && !releaseRead) {
+        await new Promise((resolve) => { releaseRead = resolve })
+      }
+      if (body.action === 'delete_item') return { ok: true }
+      return body.sheet === 'workman' ? { ok: true, items: sheetRows } : rowsFor(body)
+    })
+    const first = tools.delete_belonging.execute({ sheet: 'workman', row: 2, expected_title: 'A', confirm: true })
+    await vi.waitFor(() => expect(releaseRead).toBeTypeOf('function'))
+    // While the first delete holds the sheet, nothing else may use row numbers on it.
+    expect(admin.isReconciling('workman')).toBe(true)
+    expect((await tools.delete_belonging.execute({ sheet: 'workman', row: 3, expected_title: 'B', confirm: true })).error)
+      .toMatch(/This sheet is busy/)
+    expect(await admin.deleteItem(3, 'workman')).toMatchObject({ ok: false, error: /最新の状態/ })
+    expect(await admin.setFlag({ sheet: 'workman', row: 3 }, true)).toMatchObject({ ok: false, error: /最新の状態/ })
+    releaseRead()
+    expect((await first).ok).toBe(true)
+    await flushPromises()
+    expect(writesIn(calls).filter((body) => body.action === 'delete_item')).toEqual([
+      expect.objectContaining({ sheet: 'workman', row: 2 }),
+    ])
+    expect(admin.toolRowLocks.value.size).toBe(0)
+  })
+
+  it('ignores an unlock that is not the current lock', async () => {
+    const { admin } = await ownerAdmin()
+    admin.unlockSheetForTool(null)
+    const lock = admin.lockSheetForTool('workman')
+    expect(admin.lockSheetForTool('workman')).toBeNull()
+    admin.unlockSheetForTool({ sheet: 'workman' })
+    expect(admin.isReconciling('workman')).toBe(true)
+    expect(admin.isReconciling('workman', lock)).toBe(false)
+    admin.unlockSheetForTool(lock)
+    expect(admin.isReconciling('workman')).toBe(false)
   })
 
   it('is not signed in after another tab signed out (saved session gone or replaced)', async () => {
