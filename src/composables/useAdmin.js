@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { ref, shallowRef } from 'vue'
 import { ALL_TAB, API_URL, SHEETS, sheetKind } from '../constants/app.js'
 import { callApi } from '../api.js'
 import { decodeJwtPayload } from '../auth.js'
@@ -374,7 +374,38 @@ export function useAdmin() {
   // row-keyed mutations (update, delete, flag) against that sheet
   // are refused instead of risking a write to the wrong item.
   const reconcilingSheets = ref(new Set())
-  const isReconciling = (sheet) => reconcilingSheets.value.has(sheet)
+  // Sheets a WebMCP tool is changing by row number, with the lock
+  // that tool holds. From the tool's fresh read of the row, through
+  // the write, to the start of the post-delete re-read, the sheet
+  // counts as busy for everyone else: the page's row-keyed actions,
+  // the edit form, and other tool calls. Two tool calls on the same
+  // sheet can therefore never validate rows that a running delete is
+  // about to shift.
+  const toolRowLocks = shallowRef(new Map())
+  const isReconciling = (sheet, lock) =>
+    reconcilingSheets.value.has(sheet) ||
+    (toolRowLocks.value.has(sheet) && toolRowLocks.value.get(sheet) !== lock)
+  // Take the sheet for one tool call. Returns a lock (pass it to the
+  // tool writes below, then to unlockSheetForTool) or null when the
+  // sheet is busy.
+  const lockSheetForTool = (sheet) => {
+    if (isReconciling(sheet)) {
+      return null
+    }
+    const lock = { sheet }
+    const next = new Map(toolRowLocks.value)
+    next.set(sheet, lock)
+    toolRowLocks.value = next
+    return lock
+  }
+  const unlockSheetForTool = (lock) => {
+    if (!lock || toolRowLocks.value.get(lock.sheet) !== lock) {
+      return
+    }
+    const next = new Map(toolRowLocks.value)
+    next.delete(lock.sheet)
+    toolRowLocks.value = next
+  }
   const RECONCILING_ERROR =
     '最新の状態を確認しています。少し待ってからもう一度お試しください。'
   const clearReconciling = (sheet) => {
@@ -587,8 +618,8 @@ export function useAdmin() {
       }
     })
 
-  const toolUpdateItem = (epoch, sheet, row, item) =>
-    isReconciling(sheet)
+  const toolUpdateItem = (epoch, sheet, row, item, lock) =>
+    isReconciling(sheet, lock)
       ? Promise.resolve({ ok: false, error: RECONCILING_ERROR })
       : toolWrite(epoch, { action: 'update_item', sheet, row, item }, (res) => {
           if (res.ok) {
@@ -598,9 +629,9 @@ export function useAdmin() {
 
   // Room entries are keyed by URL, like setFlag. The list is re-read
   // whether or not the call succeeded, as setFlag does.
-  const toolSetFlag = (epoch, entry, flagged) => {
+  const toolSetFlag = (epoch, entry, flagged, lock) => {
     const sheet = entry.sheet
-    if (isReconciling(sheet)) {
+    if (isReconciling(sheet, lock)) {
       return Promise.resolve({ ok: false, error: RECONCILING_ERROR })
     }
     const body = { action: 'set_flag', sheet, flagged }
@@ -615,8 +646,8 @@ export function useAdmin() {
   // Like deleteItem: drop the row from the screen at once, then
   // re-read the sheet silently, with row-keyed writes blocked until
   // the fresh row numbers arrive.
-  const toolDeleteItem = (epoch, sheet, row) =>
-    isReconciling(sheet)
+  const toolDeleteItem = (epoch, sheet, row, lock) =>
+    isReconciling(sheet, lock)
       ? Promise.resolve({ ok: false, error: RECONCILING_ERROR })
       : toolWrite(epoch, { action: 'delete_item', sheet, row }, (res) => {
           if (res.ok) {
@@ -662,6 +693,9 @@ export function useAdmin() {
     toolSetFlag,
     reconcilingSheets,
     isReconciling,
+    toolRowLocks,
+    lockSheetForTool,
+    unlockSheetForTool,
     createItem,
     updateItem,
     deleteItem,

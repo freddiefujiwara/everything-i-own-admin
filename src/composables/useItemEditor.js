@@ -65,6 +65,11 @@ export function useItemEditor(admin, { onOpen, onClose, onSheetChange, onRemoved
   }
 
   const openEdit = async (entry) => {
+    // A row on a busy sheet (re-read after a delete, or a change by a
+    // WebMCP tool in progress) may be about to move: don't edit it.
+    if (admin.isReconciling(entry.sheet || currentSheet.value)) {
+      return
+    }
     editFromAll = currentSheet.value === ALL_TAB.key
     if (editFromAll) {
       await admin.selectSheet(entry.sheet)

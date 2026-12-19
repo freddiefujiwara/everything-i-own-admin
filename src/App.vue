@@ -221,7 +221,9 @@ const visibleCombined = computed(() => filterFlagged(combined.value, flagOnly.va
 // row numbers arrive, a row-keyed write could hit the wrong item.
 const isRowBusy = (entry) => admin.isReconciling(entry.sheet || currentSheet.value)
 const reconcilingHint = computed(() =>
-  admin.reconcilingSheets.value.size > 0 ? '最新の状態を確認しています…' : '',
+  admin.reconcilingSheets.value.size > 0 || admin.toolRowLocks.value.size > 0
+    ? '最新の状態を確認しています…'
+    : '',
 )
 
 const toggleFlag = async (entry) => {
