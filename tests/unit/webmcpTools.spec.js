@@ -359,6 +359,10 @@ describe('belongings WebMCP tools', () => {
       'get_belongings_summary',
       'list_belongings',
       'get_belonging',
+      'add_belonging',
+      'update_belonging',
+      'delete_belonging',
+      'set_belonging_flag',
     ])
     expect((await registered[1].tool.execute({})).error).toMatch(/Not signed in/)
     wrapper.unmount()
